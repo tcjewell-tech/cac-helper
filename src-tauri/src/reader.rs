@@ -1,127 +1,465 @@
-use pcsc::*;
+use pcsc::{
+    Card, Context, Disposition, Error, Protocol, Protocols, ReaderState, Scope, ShareMode, State,
+};
 use serde::Serialize;
+use std::time::Duration;
 
-/// Status of a single connected smart card reader.
-#[derive(Serialize, Clone, Debug)]
-pub struct ReaderStatus {
-    pub name: String,
-    pub card_present: bool,
-    /// Raw PC/SC state flags, useful for diagnostics UI ("Unpowered",
-    /// "Mute" = card present but unreadable, etc.)
-    pub state_flags: String,
-}
-
-/// High-level result the frontend can branch its guidance on.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DetectionOutcome {
-    /// No reader plugged in / recognized by the OS at all.
+    PcscServiceUnavailable,
     NoReaderFound,
-    /// Reader found, but no card inserted.
     ReaderReadyNoCard,
-    /// Reader found, card inserted, but PC/SC can't read it
-    /// (usually a driver/middleware problem, not a card problem).
+    CardBusy,
     CardUnreadable,
-    /// Reader found, card inserted, and readable at the PC/SC layer.
-    CardPresent,
+    CardNotRecognized,
+    LegacyCard,
+    PivCard,
+    CheckFailed,
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize)]
+pub struct ReaderStatus {
+    name: String,
+    outcome: DetectionOutcome,
+    #[serde(flatten)]
+    auth: Option<AuthCheck>,
+}
+
+#[derive(Serialize)]
+struct AuthCheck {
+    authentication: Authentication,
+    // Keep the card binding in Rust. Never send it to the webview or logs.
+    #[cfg(windows)]
+    #[serde(skip)]
+    fingerprint: Option<[u8; 32]>,
+}
+
+#[derive(Serialize, Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Authentication {
+    #[cfg(windows)]
+    Matched,
+    #[cfg(windows)]
+    OtherProvider,
+    #[cfg(windows)]
+    NoKeyLink,
+    #[cfg(windows)]
+    NotCurrent,
+    #[cfg(windows)]
+    NotInWindows,
+    #[cfg(windows)]
+    CertificateUnreadable,
+    #[cfg(windows)]
+    StoreUnavailable,
+    #[cfg(not(windows))]
+    ManualCheck,
+}
+
+#[derive(Serialize)]
 pub struct DetectionResult {
     pub outcome: DetectionOutcome,
     pub readers: Vec<ReaderStatus>,
 }
 
-/// Enumerate connected readers and their current card status.
-///
-/// This only proves the OS-level PC/SC stack sees the hardware. It does
-/// NOT prove middleware or DoD certs are installed correctly -- that's
-/// module 2/3's job. Keeping this function scoped to detection only makes
-/// it easy to give the user an accurate "which layer is broken" message.
-pub fn detect_readers() -> Result<DetectionResult, Box<dyn std::error::Error>> {
-    let ctx = match Context::establish(Scope::User) {
-        Ok(c) => c,
-        Err(Error::NoService) => {
-            // PC/SC service itself isn't running (common on fresh Windows
-            // installs where "Smart Card" service is set to manual/off).
-            return Ok(DetectionResult {
-                outcome: DetectionOutcome::NoReaderFound,
-                readers: vec![],
-            });
+#[cfg(windows)]
+impl DetectionResult {
+    pub fn test_target(&self) -> Option<[u8; 32]> {
+        // Never guess which card to use for a private-key operation.
+        let mut cards = self.readers.iter().filter_map(|r| r.auth.as_ref());
+        let first = cards.next()?;
+        if cards.next().is_some() {
+            return None;
         }
-        Err(e) => return Err(Box::new(e)),
-    };
-
-    let mut readers_buf = [0u8; 2048];
-    let reader_names: Vec<_> = match ctx.list_readers(&mut readers_buf) {
-        Ok(iter) => iter.collect(),
-        Err(Error::NoReadersAvailable) => vec![],
-        Err(e) => return Err(Box::new(e)),
-    };
-
-    if reader_names.is_empty() {
-        return Ok(DetectionResult {
-            outcome: DetectionOutcome::NoReaderFound,
-            readers: vec![],
-        });
+        first.fingerprint
     }
+}
 
-    let mut reader_states: Vec<ReaderState> = reader_names
-        .iter()
-        .map(|name| ReaderState::new(*name, State::UNAWARE))
-        .collect();
+fn is_reader(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    !name.contains("uicc") && !name.contains(r"\?pnp?\notification")
+}
 
-    // Ask PC/SC for current status of each reader (0ms timeout = don't
-    // block waiting for a state change, just report what's true right now).
-    ctx.get_status_change(std::time::Duration::from_millis(0), &mut reader_states)
-        .or_else(|e| if e == Error::Timeout { Ok(()) } else { Err(e) })?;
+fn outcome_for(outcomes: &[DetectionOutcome]) -> DetectionOutcome {
+    use DetectionOutcome::*;
+    [
+        PivCard,
+        LegacyCard,
+        PcscServiceUnavailable,
+        CardBusy,
+        CardUnreadable,
+        CardNotRecognized,
+        ReaderReadyNoCard,
+    ]
+    .into_iter()
+    .find(|o| outcomes.contains(o))
+    .unwrap_or(NoReaderFound)
+}
 
-    let states: Vec<State> = reader_states.iter().map(|rs| rs.event_state()).collect();
-    let statuses = reader_states
-        .iter()
-        .zip(&states)
-        .map(|(rs, s)| ReaderStatus {
-            name: rs.name().to_string_lossy().into_owned(),
-            card_present: s.contains(State::PRESENT),
-            state_flags: format!("{:?}", s),
-        })
-        .collect();
+fn failure(err: Error) -> DetectionOutcome {
+    use DetectionOutcome::*;
+    match err {
+        Error::NoService | Error::ServiceStopped => PcscServiceUnavailable,
+        Error::NoReadersAvailable => NoReaderFound,
+        Error::NoSmartcard | Error::RemovedCard => ReaderReadyNoCard,
+        Error::SharingViolation => CardBusy,
+        _ => CheckFailed,
+    }
+}
 
-    Ok(DetectionResult {
-        outcome: outcome_for(&states),
-        readers: statuses,
+pub fn detect_readers() -> DetectionResult {
+    scan().unwrap_or_else(|err| DetectionResult {
+        outcome: failure(err),
+        readers: vec![],
     })
 }
 
-/// One readable card anywhere wins; otherwise a mute (present but
-/// unreadable) card; otherwise readers with no card.
-fn outcome_for(states: &[State]) -> DetectionOutcome {
-    let present = |s: &&State| s.contains(State::PRESENT);
-    if states.iter().filter(present).any(|s| !s.contains(State::MUTE)) {
-        DetectionOutcome::CardPresent
-    } else if states.iter().any(|s| present(&s)) {
-        DetectionOutcome::CardUnreadable
+fn scan() -> Result<DetectionResult, Error> {
+    let ctx = Context::establish(Scope::User)?;
+    let mut states: Vec<_> = ctx
+        .list_readers_owned()?
+        .into_iter()
+        .filter(|name| is_reader(&name.to_string_lossy()))
+        .map(|name| ReaderState::new(name, State::UNAWARE))
+        .collect();
+    if !states.is_empty() {
+        ctx.get_status_change(Duration::ZERO, &mut states)?;
+    }
+    let mut readers = Vec::new();
+    for state in states {
+        let (outcome, auth) = inspect(&ctx, &state);
+        readers.push(ReaderStatus {
+            name: state.name().to_string_lossy().into_owned(),
+            outcome,
+            auth,
+        });
+    }
+    let outcomes: Vec<_> = readers.iter().map(|r| r.outcome).collect();
+    Ok(DetectionResult {
+        outcome: outcome_for(&outcomes),
+        readers,
+    })
+}
+
+fn inspect(ctx: &Context, reader: &ReaderState) -> (DetectionOutcome, Option<AuthCheck>) {
+    use DetectionOutcome::*;
+    let state = reader.event_state();
+    if state.intersects(State::MUTE | State::UNKNOWN | State::UNAVAILABLE) {
+        return (CardUnreadable, None);
+    }
+    if !state.contains(State::PRESENT) {
+        return (ReaderReadyNoCard, None);
+    }
+    if state.contains(State::EXCLUSIVE) {
+        return (CardBusy, None);
+    }
+
+    let mut card = match ctx.connect(reader.name(), ShareMode::Shared, Protocols::ANY) {
+        Ok(card) => card,
+        Err(e) => {
+            return (
+                match failure(e) {
+                    CheckFailed => CardUnreadable,
+                    other => other,
+                },
+                None,
+            )
+        }
+    };
+    // Keep the SELECT and GET DATA together. Never reset a card another app may use.
+    let result = match card.transaction() {
+        Ok(tx) => probe(&tx),
+        Err(_) => (CardBusy, None),
+    };
+    let _ = card.disconnect(Disposition::LeaveCard);
+    result
+}
+
+// NIST SP 800-73, parts 1 and 2. Only public application selection and
+// public certificate reads. No VERIFY, PIN, private key, or signing operation.
+// Prefer the version-independent AID. Some cards expect the full AID.
+const PIV: &[u8] = &[0, 0xa4, 4, 0, 9, 0xa0, 0, 0, 3, 8, 0, 0, 0x10, 0, 0];
+const PIV_V1: &[u8] = &[
+    0x00, 0xa4, 0x04, 0x00, 0x0b, 0xa0, 0, 0, 3, 8, 0, 0, 0x10, 0, 1, 0, 0,
+];
+const CCC: &[u8] = &[
+    0x00, 0xa4, 0x04, 0x00, 0x07, 0xa0, 0, 0, 1, 0x16, 0xdb, 0, 0,
+];
+const CAC_ID: &[u8] = &[0x00, 0xa4, 0x04, 0x00, 0x07, 0xa0, 0, 0, 0, 0x79, 1, 0, 0];
+
+fn probe(card: &Card) -> (DetectionOutcome, Option<AuthCheck>) {
+    let Some(protocol) = card.status2_owned().ok().and_then(|s| s.protocol2()) else {
+        return (DetectionOutcome::CardUnreadable, None);
+    };
+    let outcome = identify(|cmd| exchange(card, protocol, cmd).map(|(sw, _)| sw));
+    let auth = (outcome == DetectionOutcome::PivCard).then(|| check_authentication(card, protocol));
+    (outcome, auth)
+}
+
+fn identify(mut select: impl FnMut(&[u8]) -> Option<u16>) -> DetectionOutcome {
+    use DetectionOutcome::*;
+    for (aid, outcome) in [
+        (PIV, PivCard),
+        (PIV_V1, PivCard),
+        (CCC, LegacyCard),
+        (CAC_ID, LegacyCard),
+    ] {
+        match select(aid) {
+            Some(0x9000) => return outcome,
+            Some(0x6a82 | 0x6a86 | 0x6d00) => continue,
+            _ => return CardUnreadable,
+        }
+    }
+    CardNotRecognized
+}
+
+fn exchange(card: &Card, protocol: Protocol, command: &[u8]) -> Option<(u16, Vec<u8>)> {
+    exchange_with(protocol, command, |cmd| {
+        let mut buf = [0; 258];
+        card.transmit(cmd, &mut buf).ok().map(<[u8]>::to_vec)
+    })
+}
+
+fn exchange_with(
+    protocol: Protocol,
+    command: &[u8],
+    mut send: impl FnMut(&[u8]) -> Option<Vec<u8>>,
+) -> Option<(u16, Vec<u8>)> {
+    let mut cmd = command.to_vec();
+    let mut data = Vec::new();
+    // Bound both the response size and the number of continuation requests.
+    for _ in 0..64 {
+        // Under T=0, commands with outgoing data omit Le. GET RESPONSE
+        // is a separate five-byte command and always includes Le.
+        let omit_le = protocol == Protocol::T0 && cmd.len() > 5;
+        let response = send(if omit_le { &cmd[..cmd.len() - 1] } else { &cmd })?;
+        let [body @ .., hi, lo] = response.as_slice() else {
+            return None;
+        };
+        if *hi == 0x6c {
+            if omit_le {
+                return None;
+            }
+            *cmd.last_mut()? = *lo;
+            continue;
+        }
+        data.extend_from_slice(body);
+        if *hi != 0x61 {
+            return Some((u16::from_be_bytes([*hi, *lo]), data));
+        }
+        cmd = vec![0, 0xc0, 0, 0, *lo];
+    }
+    None
+}
+
+#[cfg(windows)]
+fn check_authentication(card: &Card, protocol: Protocol) -> AuthCheck {
+    use sha2::{Digest, Sha256};
+    // 5FC105 is the PIV Authentication certificate, distinct from email
+    // signing, key management, and card authentication certificates.
+    const GET_AUTH: &[u8] = &[0, 0xcb, 0x3f, 0xff, 5, 0x5c, 3, 0x5f, 0xc1, 5, 0];
+    let der = exchange(card, protocol, GET_AUTH)
+        .filter(|(sw, _)| *sw == 0x9000)
+        .and_then(|(_, data)| certificate(&data));
+    if let Some(der) = der {
+        let authentication = crate::windows_store::authentication(&der);
+        let fingerprint =
+            (authentication == Authentication::Matched).then(|| Sha256::digest(&der).into());
+        AuthCheck {
+            authentication,
+            fingerprint,
+        }
     } else {
-        DetectionOutcome::ReaderReadyNoCard
+        AuthCheck {
+            authentication: Authentication::CertificateUnreadable,
+            fingerprint: None,
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn check_authentication(_: &Card, _: Protocol) -> AuthCheck {
+    AuthCheck {
+        authentication: Authentication::ManualCheck,
+    }
+}
+
+#[cfg(windows)]
+fn tlv<'a>(data: &mut &'a [u8], expected: u8) -> Option<&'a [u8]> {
+    let [tag, length, rest @ ..] = *data else {
+        return None;
+    };
+    if *tag != expected {
+        return None;
+    }
+    let (len, rest) = match length {
+        0..=127 => (*length as usize, rest),
+        0x81 => (*rest.first()? as usize, rest.get(1..)?),
+        0x82 => (
+            u16::from_be_bytes([*rest.first()?, *rest.get(1)?]) as usize,
+            rest.get(2..)?,
+        ),
+        _ => return None,
+    };
+    *data = rest.get(len..)?;
+    rest.get(..len)
+}
+
+#[cfg(windows)]
+fn certificate(mut data: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut object = tlv(&mut data, 0x53)?;
+    let bytes = tlv(&mut object, 0x70)?;
+    if bytes.is_empty() {
+        return None;
+    }
+    match tlv(&mut object, 0x71)? {
+        [0] => Some(bytes.to_vec()),
+        [1] => {
+            let mut der = Vec::new();
+            flate2::read::GzDecoder::new(bytes)
+                .take(65537)
+                .read_to_end(&mut der)
+                .ok()?;
+            (1..=65536).contains(&der.len()).then_some(der)
+        }
+        _ => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use DetectionOutcome::*;
 
-    fn outcome(states: &[State]) -> String {
-        format!("{:?}", outcome_for(states))
+    #[cfg(windows)]
+    #[test]
+    fn key_test_binds_one_card_and_keeps_its_fingerprint_private() {
+        let card = |id| ReaderStatus {
+            name: "reader".into(),
+            outcome: PivCard,
+            auth: Some(AuthCheck {
+                authentication: Authentication::Matched,
+                fingerprint: Some([id; 32]),
+            }),
+        };
+        let mut result = DetectionResult {
+            outcome: PivCard,
+            readers: vec![card(1)],
+        };
+        assert_eq!(result.test_target(), Some([1; 32]));
+        let json = serde_json::to_value(&result).unwrap();
+        assert_eq!(
+            json["readers"][0],
+            serde_json::json!({
+                "name": "reader", "outcome": "PivCard", "authentication": "Matched"
+            })
+        );
+        result.readers.push(card(2));
+        assert_eq!(result.test_target(), None);
+        result.readers.remove(0);
+        assert_ne!(result.test_target(), Some([1; 32]));
+        result.readers.clear();
+        assert_eq!(result.test_target(), None);
     }
 
     #[test]
-    fn maps_reader_states_to_outcome() {
-        let mute = State::PRESENT | State::MUTE;
-        assert_eq!(outcome(&[State::EMPTY]), "ReaderReadyNoCard");
-        assert_eq!(outcome(&[State::PRESENT]), "CardPresent");
-        assert_eq!(outcome(&[mute]), "CardUnreadable");
-        // A readable card in any reader beats a mute one in another.
-        assert_eq!(outcome(&[mute, State::PRESENT]), "CardPresent");
-        // MUTE without PRESENT is not a card.
-        assert_eq!(outcome(&[State::MUTE]), "ReaderReadyNoCard");
+    fn ignores_sim_and_notification_readers() {
+        assert!(!is_reader("Microsoft UICC ISO Reader 0"));
+        assert!(!is_reader(r"\\?PnP?\Notification"));
+        assert!(is_reader("Identiv SCR3310 0"));
+    }
+
+    #[test]
+    fn service_and_reader_failures_are_distinct() {
+        assert_eq!(failure(Error::NoService), PcscServiceUnavailable);
+        assert_eq!(failure(Error::ServiceStopped), PcscServiceUnavailable);
+        assert_eq!(failure(Error::NoReadersAvailable), NoReaderFound);
+        assert_eq!(failure(Error::SharingViolation), CardBusy);
+        assert_eq!(failure(Error::Timeout), CheckFailed);
+        assert_eq!(outcome_for(&[]), NoReaderFound);
+        assert_eq!(
+            outcome_for(&[ReaderReadyNoCard, CardUnreadable, PivCard]),
+            PivCard
+        );
+    }
+
+    #[test]
+    fn only_a_successful_piv_select_counts() {
+        assert_eq!(
+            identify(|cmd| {
+                assert_eq!(cmd, PIV);
+                Some(0x9000)
+            }),
+            PivCard
+        );
+        assert_eq!(
+            identify(|cmd| Some(if cmd == CCC { 0x9000 } else { 0x6a82 })),
+            LegacyCard
+        );
+        assert_eq!(
+            identify(|cmd| Some(if cmd == PIV_V1 { 0x9000 } else { 0x6a82 })),
+            PivCard
+        );
+        assert_eq!(identify(|_| Some(0x6a82)), CardNotRecognized);
+        assert_eq!(identify(|_| None), CardUnreadable);
+        assert_eq!(identify(|_| Some(0x6982)), CardUnreadable);
+    }
+
+    #[test]
+    fn handles_response_chaining_corrected_length_and_malformed_replies() {
+        let mut replies = [vec![0x6c, 1], vec![7, 0x61, 2], vec![8, 9, 0x90, 0]].into_iter();
+        let mut commands = Vec::new();
+        let result = exchange_with(Protocol::T1, PIV, |cmd| {
+            commands.push(cmd.to_vec());
+            replies.next()
+        });
+        assert_eq!(result, Some((0x9000, vec![7, 8, 9])));
+        assert_eq!(commands[1].last(), Some(&1));
+        assert_eq!(commands[2], [0, 0xc0, 0, 0, 2]);
+        assert!(exchange_with(Protocol::T1, PIV, |_| Some(vec![0x61, 0])).is_none());
+        assert!(exchange_with(Protocol::T1, PIV, |_| Some(vec![0x90])).is_none());
+    }
+
+    #[test]
+    fn t0_omits_le_on_select_but_preserves_get_response_length() {
+        let result = exchange_with(Protocol::T0, PIV, |cmd| {
+            if cmd[1] == 0xa4 {
+                assert_eq!(cmd.len(), 5 + cmd[4] as usize);
+                Some(vec![0x61, 1])
+            } else {
+                assert_eq!(cmd, [0, 0xc0, 0, 0, 1]);
+                Some(vec![42, 0x90, 0])
+            }
+        });
+        assert_eq!(result, Some((0x9000, vec![42])));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn extracts_only_the_public_certificate_and_rejects_truncation() {
+        let data = [0x53, 0x82, 0, 9, 0x70, 0x81, 3, 1, 2, 3, 0x71, 1, 0];
+        assert_eq!(certificate(&data), Some(vec![1, 2, 3]));
+        for len in 0..data.len() {
+            assert!(certificate(&data[..len]).is_none());
+        }
+        let mut invalid = data;
+        invalid[12] = 1;
+        assert!(certificate(&invalid).is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn accepts_gzip_but_caps_decoded_size() {
+        use flate2::{write::GzEncoder, Compression};
+        use std::io::Write;
+        for len in [2000, 65537] {
+            let input = vec![0x30; len];
+            let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+            encoder.write_all(&input).unwrap();
+            let gzip = encoder.finish().unwrap();
+            let mut object = vec![0x53, (gzip.len() + 7) as u8, 0x70, gzip.len() as u8];
+            object.extend(gzip);
+            object.extend([0x71, 1, 1, 0xfe, 0]);
+            assert_eq!(certificate(&object), (len == 2000).then_some(input));
+        }
     }
 }

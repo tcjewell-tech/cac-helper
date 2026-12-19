@@ -1,74 +1,120 @@
 mod cert_store;
-mod firefox_nss;
+mod firefox;
+#[cfg(windows)]
+mod key_test;
 mod middleware;
 mod reader;
+#[cfg(windows)]
+mod windows_store;
 
-use cert_store::{InstallReport, TrustCheckResult};
-use firefox_nss::{NssCheckResult, RegisterReport};
-use middleware::MiddlewareResult;
-use reader::DetectionResult;
+// Serialize all PC/SC work with the optional Windows provider operation.
+// Only an internal fingerprint survives a scan, never a PIN or key handle.
+#[cfg(windows)]
+static CHECKED_CARD: std::sync::Mutex<Option<[u8; 32]>> = std::sync::Mutex::new(None);
 
-#[tauri::command]
-fn check_reader() -> Result<DetectionResult, String> {
-    reader::detect_readers().map_err(|e| e.to_string())
+#[derive(serde::Serialize)]
+struct Diagnostic {
+    platform: &'static str,
+    reader: reader::DetectionResult,
+    trust: cert_store::TrustCheck,
+    middleware: Vec<&'static str>,
+    firefox: firefox::FirefoxCheck,
 }
 
-#[tauri::command]
-fn check_middleware() -> MiddlewareResult {
-    middleware::detect_middleware()
-}
-
-#[tauri::command]
-fn check_trust() -> TrustCheckResult {
-    cert_store::check_trust_status()
-}
-
-#[tauri::command]
-fn open_dod_cert_page() -> Result<(), String> {
-    open::that(cert_store::DOD_CERT_PAGE_URL).map_err(|e| e.to_string())
-}
-
-/// Frontend must confirm with the user before calling this -- see
-/// cert_store::install_cert_files doc comment.
-#[tauri::command]
-fn install_certs(paths: Vec<String>) -> InstallReport {
-    cert_store::install_cert_files(paths)
-}
-
-#[tauri::command]
-fn check_nss(module_path: String) -> NssCheckResult {
-    firefox_nss::check_nss_registration(&module_path)
-}
-
-/// Frontend must tell the user to close Firefox first -- see
-/// firefox_nss::register_module doc comment.
-#[tauri::command]
-fn register_nss(profile_paths: Vec<String>, module_name: String, module_path: String) -> RegisterReport {
-    // Only register the module this app itself validated; never a path the
-    // webview made up (an injected script could otherwise pick any DLL).
-    if middleware::detect_middleware().valid_path.as_deref() != Some(module_path.as_str()) {
-        return RegisterReport {
-            succeeded: Vec::new(),
-            failed: profile_paths
-                .into_iter()
-                .map(|p| (p, "module path is not the validated middleware module".to_string()))
-                .collect(),
-        };
+fn diagnose() -> Diagnostic {
+    Diagnostic {
+        platform: std::env::consts::OS,
+        reader: reader::detect_readers(),
+        trust: cert_store::check_trust_status(),
+        middleware: middleware::installed_products(),
+        firefox: firefox::check(),
     }
-    firefox_nss::register_module(profile_paths, &module_name, &module_path)
+}
+
+#[tauri::command]
+async fn check_all() -> Result<Diagnostic, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        #[cfg(windows)]
+        let mut target = CHECKED_CARD
+            .try_lock()
+            .map_err(|_| "Check already in progress")?;
+        let result = diagnose();
+        #[cfg(windows)]
+        {
+            *target = result.reader.test_target();
+        }
+        Ok(result)
+    })
+    .await
+    .map_err(|_| "The local checks could not finish. Try again.")?
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn test_authentication(window: tauri::WebviewWindow) -> Result<key_test::Outcome, String> {
+    use key_test::Outcome;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Ok(mut target) = CHECKED_CARD.try_lock() else {
+            return Outcome::Busy;
+        };
+        let Some(expected) = *target else {
+            return Outcome::CheckAgain;
+        };
+        let Ok(owner) = window.hwnd() else {
+            return Outcome::Unavailable;
+        };
+        let outcome = key_test::run(expected, owner.0);
+        if outcome != Outcome::Cancelled {
+            *target = None;
+        }
+        outcome
+    })
+    .await
+    .map_err(|_| "Authentication test unavailable".into())
+}
+
+// Only these fixed destinations can be opened from the webview.
+#[derive(serde::Deserialize)]
+enum Page {
+    Tools,
+    Help,
+    SignIn,
+}
+
+#[tauri::command]
+fn open_page(page: Page) -> Result<(), String> {
+    let url = match page {
+        Page::Tools => "https://www.cyber.mil/pki-pke/tools-configuration-files/",
+        Page::Help => "https://www.cyber.mil/pki-pke/help/",
+        Page::SignIn => "https://www.cyber.mil/",
+    };
+    open::that(url).map_err(|_| format!("Open {url} in your browser."))
 }
 
 pub fn run() {
-    tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![
-            check_reader,
-            check_middleware,
-            check_trust,
-            open_dod_cert_page,
-            install_certs,
-            check_nss,
-            register_nss
-        ])
-        .run(tauri::generate_context!())
-        .expect("error while running cac-helper");
+    let app = tauri::Builder::default();
+    #[cfg(windows)]
+    let app = app.invoke_handler(tauri::generate_handler![
+        check_all,
+        open_page,
+        test_authentication
+    ]);
+    #[cfg(not(windows))]
+    let app = app.invoke_handler(tauri::generate_handler![check_all, open_page]);
+    app.run(tauri::generate_context!())
+        .expect("error while running CAC Helper");
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    #[ignore = "live read-only check of the local smart card and stores"]
+    fn local_diagnostic() {
+        let mut result = serde_json::to_value(super::diagnose()).unwrap();
+        // Reader labels can include serial numbers. Never print those.
+        for reader in result["reader"]["readers"].as_array_mut().unwrap() {
+            reader.as_object_mut().unwrap().remove("name");
+        }
+        println!("{}", serde_json::to_string_pretty(&result).unwrap());
+    }
 }
