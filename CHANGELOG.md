@@ -9,6 +9,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Local Windows build
+- Added middleware readiness based on the live card's Windows key provider and an optional, user-confirmed local authentication test. Windows handles PIN prompts and signs a fresh random challenge. CAC Helper verifies the signature locally.
+- Added a single read-only check and guided browser sign-in. Reader checks filter SIM readers and distinguish service, card, PIV and legacy application responses.
+- Compare the live PIV Authentication certificate with Windows Personal store entries. Check date validity and the key provider link without requesting a PIN.
+- Check the three required DoD root fingerprints with SHA-256 in the machine and user stores. Report blocked, outdated and misplaced certificates. Link to DISA for setup.
+- Removed the scaffold's privileged certificate imports and Firefox registration commands. Middleware files and saved Firefox preferences are optional diagnostics. macOS still needs manual trust and login verification.
+- Added Windows certificate, PC/SC response, Firefox preference and user guidance tests.
+
 ### Added
 - Planning docs: `docs/PLAN.md`, `docs/VERIFICATION.md`, `docs/DECISIONS.md`, `docs/TEST-MATRIX.md`.
 - Pass / warning / fail status badges before each status headline (`.badge`, built in `showResult()` in `src/main.js`).

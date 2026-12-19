@@ -1,5 +1,17 @@
 # Verification Register
 
+## Local build check, 2026-12-18
+
+The [DoD PKI bundle](https://dl.dod.cyber.mil/wp-content/uploads/pki-pke/zip/unclass-certificates_pkcs7_DoD.zip) served on this date still matched the v5.14 ZIP digest in E1. **The manifest signer expired on 2026-12-03.** Current-time CMS verification failed. Historical verification as of 2026-11-15 with only the pinned DoD Root CA 6 as anchor succeeded. All seven file hashes matched. This establishes historical consistency only.
+
+The three required roots matched the [DoD root directory](https://usgovpki.apps.deas.ecs.mil/dod/cas-root/index.html) and the E1 SHA-256 pins. OpenSSL strict, current-time checks of the individual CA certificates against those roots (including root self-signatures) succeeded for 41 intermediates. Four had expired. The Windows chain engine also built all 41 chains to the expected roots in a local structural check without revocation checking.
+
+On Windows 10 x64 the app detected the missing roots before setup and all three account roots afterward. This was an independent local setup outside the application. It does not verify InstallRoot, Windows 11 or macOS.
+
+With a reader and CAC connected later, the app matched the live PIV Authentication certificate to the Windows Personal store and identified a Microsoft smart card provider. No common third-party middleware files were detected. The desktop test reached the native confirmation and cancellation restored the ability to check again. The automated signature test used a temporary Windows software key, verified a fresh challenge and rejected a different challenge. The user subsequently reported that the live CAC test displayed **Authentication key verified**. Browser sign-in remains unverified. P1.5 and P1.6 remain open.
+
+## Assumptions
+
 One row per assumption that isn't verified yet.
 
 **Status** values:

@@ -1,48 +1,65 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>CAC Helper</title>
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="main.js"></script>
 </head>
 <body>
   <main>
-    <h1>CAC Helper</h1>
-    <p class="disclaimer">Unofficial tool. Not endorsed by DoD. This app doesn't download certificates or drivers; it points you to the official DISA and vendor sources.</p>
-
-    <section id="status-card">
-      <h2>Reader status</h2>
-      <div id="status">Checking for a smart card reader...</div>
-      <button id="check-btn">Re-check</button>
+    <header>
+      <span class="chip" aria-hidden="true"></span>
+      <h1>CAC Helper</h1>
+      <button id="refresh" type="button">Check again</button>
+    </header>
+    <section class="summary" aria-live="polite" aria-atomic="true">
+      <p id="eyebrow">Local checks</p>
+      <h2 id="next">Checking your setup…</h2>
+      <p id="hint">You won’t need your PIN for these checks.</p>
     </section>
-
-    <section id="middleware-card">
-      <h2>Middleware status</h2>
-      <div id="middleware-status">Checking for CAC middleware...</div>
-      <button id="check-middleware-btn">Re-check</button>
+    <section aria-labelledby="check-heading">
+      <div class="section-heading">
+        <h2 id="check-heading">Setup checks</h2>
+        <span id="checked"></span>
+      </div>
+      <div id="checks"></div>
     </section>
-
-    <section id="trust-card">
-      <h2>DoD certificate trust</h2>
-      <div id="trust-status">Checking trust store...</div>
-      <button id="check-trust-btn">Re-check</button>
-      <button id="open-dod-page-btn">Open official DISA cert page</button>
-
-      <div class="install-row">
-        <label for="cert-paths">Cert file path(s) to install (comma-separated):</label>
-        <input type="text" id="cert-paths" placeholder="C:\Downloads\DoD_PKE_CA_chain.p7b" />
-        <button id="install-certs-btn">Install selected cert(s)</button>
+    <section id="key-test" hidden aria-labelledby="test-heading">
+      <div class="section-heading">
+        <h2 id="test-heading">Local authentication test</h2>
+        <span>Optional</span>
+      </div>
+      <p id="test-hint"></p>
+      <button id="test-btn" type="button" hidden>Test authentication</button>
+      <div id="test-result" role="status" aria-live="polite"></div>
+    </section>
+    <section id="sign-in" hidden aria-labelledby="signin-heading">
+      <h2 id="signin-heading">Try your CAC</h2>
+      <p id="instructions"></p>
+      <div class="actions">
+        <button class="primary" id="login" type="button">Open DoD Cyber Exchange ↗</button>
+        <button id="success" type="button">It worked</button>
+        <button id="failure" type="button">It failed</button>
+      </div>
+      <p id="feedback" role="status"></p>
+      <div id="trouble" hidden>
+        <ul>
+          <li>For a security warning, stop. Check the address and DoD roots. Never bypass a certificate warning.</li>
+          <li>No certificate prompt? Close the browser, reinsert the card and try again. If the local test passed, ask your support desk about the site’s browser and network requirements.</li>
+          <li>PIN rejected? Stop before the card locks. Contact your ID card office.</li>
+          <li>Access denied after signing in? Check your account permissions and whether the site requires an approved device or network.</li>
+        </ul>
+        <button id="help" type="button">DoD PKI help ↗</button>
       </div>
     </section>
-
-    <section id="nss-card">
-      <h2>Firefox recognition</h2>
-      <div id="nss-status">Run the middleware check above first.</div>
-      <button id="check-nss-btn">Re-check</button>
-      <p class="hint">Close Firefox before registering — the database can't be updated while it's running.</p>
-      <button id="register-nss-btn">Register module with Firefox</button>
-    </section>
+    <details id="extra" hidden>
+      <summary>Firefox preferences</summary>
+      <div id="optional"></div>
+    </details>
+    <p id="link-error" role="alert"></p>
+    <footer>Unofficial tool. Not endorsed by DoD. Checks run locally. CAC Helper never receives your PIN or changes certificates.</footer>
   </main>
-  <script src="main.js"></script>
 </body>
 </html>
