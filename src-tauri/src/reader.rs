@@ -87,6 +87,7 @@ fn outcome_for(outcomes: &[DetectionOutcome]) -> DetectionOutcome {
         CardBusy,
         CardUnreadable,
         CardNotRecognized,
+        CheckFailed,
         ReaderReadyNoCard,
     ]
     .into_iter()
@@ -139,6 +140,13 @@ fn scan() -> Result<DetectionResult, Error> {
     })
 }
 
+fn connect_failure(err: Error) -> DetectionOutcome {
+    match failure(err) {
+        DetectionOutcome::CheckFailed => DetectionOutcome::CardUnreadable,
+        other => other,
+    }
+}
+
 fn inspect(ctx: &Context, reader: &ReaderState) -> (DetectionOutcome, Option<AuthCheck>) {
     use DetectionOutcome::*;
     let state = reader.event_state();
@@ -154,20 +162,30 @@ fn inspect(ctx: &Context, reader: &ReaderState) -> (DetectionOutcome, Option<Aut
 
     let mut card = match ctx.connect(reader.name(), ShareMode::Shared, Protocols::ANY) {
         Ok(card) => card,
-        Err(e) => {
-            return (
-                match failure(e) {
-                    CheckFailed => CardUnreadable,
-                    other => other,
-                },
-                None,
-            )
-        }
+        Err(e) => return (connect_failure(e), None),
     };
     // Keep the SELECT and GET DATA together. Never reset a card another app may use.
-    let result = match card.transaction() {
-        Ok(tx) => probe(&tx),
-        Err(_) => (CardBusy, None),
+    let first = match card.transaction() {
+        Ok(tx) => Ok(probe(&tx)),
+        Err(e) => Err(e),
+    };
+    let result = match first {
+        Ok(result) => result,
+        Err(Error::ResetCard) => {
+            // Windows CertPropSvc commonly resets a newly inserted card; reconnect once.
+            if card
+                .reconnect(ShareMode::Shared, Protocols::ANY, Disposition::LeaveCard)
+                .is_ok()
+            {
+                match card.transaction() {
+                    Ok(tx) => probe(&tx),
+                    Err(e) => (connect_failure(e), None),
+                }
+            } else {
+                (CardUnreadable, None)
+            }
+        }
+        Err(e) => (connect_failure(e), None),
     };
     let _ = card.disconnect(Disposition::LeaveCard);
     result
@@ -204,7 +222,7 @@ fn identify(mut select: impl FnMut(&[u8]) -> Option<u16>) -> DetectionOutcome {
     ] {
         match select(aid) {
             Some(0x9000) => return outcome,
-            Some(0x6a82 | 0x6a86 | 0x6d00) => continue,
+            Some(0x6a82 | 0x6a86 | 0x6a81 | 0x6a80 | 0x6d00 | 0x6e00 | 0x6700) => continue,
             _ => return CardUnreadable,
         }
     }
@@ -213,7 +231,7 @@ fn identify(mut select: impl FnMut(&[u8]) -> Option<u16>) -> DetectionOutcome {
 
 fn exchange(card: &Card, protocol: Protocol, command: &[u8]) -> Option<(u16, Vec<u8>)> {
     exchange_with(protocol, command, |cmd| {
-        let mut buf = [0; 258];
+        let mut buf = [0; 4096];
         card.transmit(cmd, &mut buf).ok().map(<[u8]>::to_vec)
     })
 }
@@ -223,10 +241,12 @@ fn exchange_with(
     command: &[u8],
     mut send: impl FnMut(&[u8]) -> Option<Vec<u8>>,
 ) -> Option<(u16, Vec<u8>)> {
+    const MAX_RESPONSE_BYTES: usize = 65_536;
+    const MAX_EXCHANGES: usize = 512;
     let mut cmd = command.to_vec();
     let mut data = Vec::new();
     // Bound both the response size and the number of continuation requests.
-    for _ in 0..64 {
+    for _ in 0..MAX_EXCHANGES {
         // Under T=0, commands with outgoing data omit Le. GET RESPONSE
         // is a separate five-byte command and always includes Le.
         let omit_le = protocol == Protocol::T0 && cmd.len() > 5;
@@ -240,6 +260,9 @@ fn exchange_with(
             }
             *cmd.last_mut()? = *lo;
             continue;
+        }
+        if data.len().saturating_add(body.len()) > MAX_RESPONSE_BYTES {
+            return None;
         }
         data.extend_from_slice(body);
         if *hi != 0x61 {
@@ -283,13 +306,10 @@ fn check_authentication(_: &Card, _: Protocol) -> AuthCheck {
 }
 
 #[cfg(windows)]
-fn tlv<'a>(data: &mut &'a [u8], expected: u8) -> Option<&'a [u8]> {
+fn next_tlv<'a>(data: &mut &'a [u8]) -> Option<(u8, &'a [u8])> {
     let [tag, length, rest @ ..] = *data else {
         return None;
     };
-    if *tag != expected {
-        return None;
-    }
     let (len, rest) = match length {
         0..=127 => (*length as usize, rest),
         0x81 => (*rest.first()? as usize, rest.get(1..)?),
@@ -300,18 +320,28 @@ fn tlv<'a>(data: &mut &'a [u8], expected: u8) -> Option<&'a [u8]> {
         _ => return None,
     };
     *data = rest.get(len..)?;
-    rest.get(..len)
+    Some((*tag, rest.get(..len)?))
 }
 
 #[cfg(windows)]
 fn certificate(mut data: &[u8]) -> Option<Vec<u8>> {
     use std::io::Read;
-    let mut object = tlv(&mut data, 0x53)?;
-    let bytes = tlv(&mut object, 0x70)?;
-    if bytes.is_empty() {
+    let (tag, mut object) = next_tlv(&mut data)?;
+    if tag != 0x53 {
         return None;
     }
-    match tlv(&mut object, 0x71)? {
+    let mut cert_bytes = None;
+    let mut cert_info = None;
+    while !object.is_empty() {
+        let (child_tag, value) = next_tlv(&mut object)?;
+        match child_tag {
+            0x70 => cert_bytes = Some(value),
+            0x71 => cert_info = Some(value),
+            _ => {}
+        }
+    }
+    let bytes = cert_bytes.filter(|b| !b.is_empty())?;
+    match cert_info? {
         [0] => Some(bytes.to_vec()),
         [1] => {
             let mut der = Vec::new();
@@ -376,6 +406,7 @@ mod tests {
         assert_eq!(failure(Error::SharingViolation), CardBusy);
         assert_eq!(failure(Error::Timeout), CheckFailed);
         assert_eq!(outcome_for(&[]), NoReaderFound);
+        assert_eq!(outcome_for(&[CheckFailed]), CheckFailed);
         assert_eq!(
             outcome_for(&[ReaderReadyNoCard, CardUnreadable, PivCard]),
             PivCard
@@ -396,10 +427,15 @@ mod tests {
             LegacyCard
         );
         assert_eq!(
+            identify(|cmd| Some(if cmd == CCC { 0x9000 } else { 0x6a81 })),
+            LegacyCard
+        );
+        assert_eq!(
             identify(|cmd| Some(if cmd == PIV_V1 { 0x9000 } else { 0x6a82 })),
             PivCard
         );
         assert_eq!(identify(|_| Some(0x6a82)), CardNotRecognized);
+        assert_eq!(identify(|_| Some(0x6e00)), CardNotRecognized);
         assert_eq!(identify(|_| None), CardUnreadable);
         assert_eq!(identify(|_| Some(0x6982)), CardUnreadable);
     }
@@ -417,6 +453,26 @@ mod tests {
         assert_eq!(commands[2], [0, 0xc0, 0, 0, 2]);
         assert!(exchange_with(Protocol::T1, PIV, |_| Some(vec![0x61, 0])).is_none());
         assert!(exchange_with(Protocol::T1, PIV, |_| Some(vec![0x90])).is_none());
+        // Small-chunk cards (>64 chunks) still succeed within the total byte bound.
+        let mut remaining = 70usize;
+        let small_chunks = exchange_with(Protocol::T0, PIV, |_| {
+            remaining -= 1;
+            let mut chunk = vec![0xaa; 32];
+            if remaining > 0 {
+                chunk.extend_from_slice(&[0x61, 32]);
+            } else {
+                chunk.extend_from_slice(&[0x90, 0x00]);
+            }
+            Some(chunk)
+        });
+        assert_eq!(small_chunks, Some((0x9000, vec![0xaa; 70 * 32])));
+        // Responses exceeding 64 KiB are rejected.
+        let oversized = exchange_with(Protocol::T1, PIV, |_| {
+            let mut chunk = vec![0xbb; 256];
+            chunk.extend_from_slice(&[0x61, 0x00]);
+            Some(chunk)
+        });
+        assert!(oversized.is_none());
     }
 
     #[test]
@@ -444,6 +500,11 @@ mod tests {
         let mut invalid = data;
         invalid[12] = 1;
         assert!(certificate(&invalid).is_none());
+        // Out-of-order TLV (0x71 before 0x70) and optional 0x72 tag.
+        let reordered = [
+            0x53, 14, 0x71, 1, 0, 0x72, 2, 0xaa, 0xbb, 0x70, 3, 4, 5, 6, 0xfe, 0,
+        ];
+        assert_eq!(certificate(&reordered), Some(vec![4, 5, 6]));
     }
 
     #[cfg(windows)]

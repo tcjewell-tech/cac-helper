@@ -101,6 +101,7 @@ function render(data, result = null) {
     : model.multiple ? "Leave just one PIV card inserted and check again."
     : "Available when one PIV card matches a Microsoft smart card provider.";
   const status = byId("test-result");
+  status.className = "";
   status.replaceChildren();
   if (model.test) {
     const [state, title, detail] = model.test;
@@ -123,7 +124,9 @@ async function testAuthentication() {
   byId("sign-in").inert = true;
   byId("trouble").hidden = true;
   byId("feedback").replaceChildren();
-  byId("test-result").textContent = "Waiting for Windows. You can cancel in the Windows dialog.";
+  const status = byId("test-result");
+  status.className = "";
+  status.textContent = "Waiting for Windows. You can cancel in the Windows dialog. Check the taskbar if the prompt opened behind this window.";
   let result;
   try {
     result = await invoke("test_authentication");
@@ -145,6 +148,7 @@ async function refresh() {
   summary("Local checks", "Checking your setup…", "No PIN needed.");
   for (const id of ["sign-in", "extra", "trouble", "key-test"]) byId(id).hidden = true;
   for (const id of ["checks", "checked", "feedback", "link-error", "test-result"]) byId(id).replaceChildren();
+  byId("test-result").className = "";
   lastReport = null;
   lastScan = null;
   try {

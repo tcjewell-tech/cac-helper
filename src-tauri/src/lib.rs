@@ -31,13 +31,24 @@ fn diagnose() -> Diagnostic {
     }
 }
 
+#[cfg(windows)]
+fn try_lock_checked_card() -> Option<std::sync::MutexGuard<'static, Option<[u8; 32]>>> {
+    match CHECKED_CARD.try_lock() {
+        Ok(guard) => Some(guard),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+            let mut guard = poisoned.into_inner();
+            *guard = None;
+            Some(guard)
+        }
+    }
+}
+
 #[tauri::command]
 async fn check_all() -> Result<Diagnostic, String> {
     tauri::async_runtime::spawn_blocking(|| {
         #[cfg(windows)]
-        let mut target = CHECKED_CARD
-            .try_lock()
-            .map_err(|_| "Check already in progress")?;
+        let mut target = try_lock_checked_card().ok_or("Check already in progress")?;
         let result = diagnose();
         #[cfg(windows)]
         {
@@ -54,16 +65,32 @@ async fn check_all() -> Result<Diagnostic, String> {
 async fn test_authentication(window: tauri::WebviewWindow) -> Result<key_test::Outcome, String> {
     use key_test::Outcome;
     tauri::async_runtime::spawn_blocking(move || {
-        let Ok(mut target) = CHECKED_CARD.try_lock() else {
+        let Some(mut target) = try_lock_checked_card() else {
             return Outcome::Busy;
         };
         let Some(expected) = *target else {
             return Outcome::CheckAgain;
         };
-        let Ok(owner) = window.hwnd() else {
+        // Show the modal confirmation on the UI thread that owns the window.
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let ui_window = window.clone();
+        if window
+            .run_on_main_thread(move || {
+                let result = ui_window
+                    .hwnd()
+                    .map_err(|_| Outcome::Unavailable)
+                    .and_then(|hwnd| key_test::confirm(hwnd.0));
+                let _ = tx.send(result);
+            })
+            .is_err()
+        {
             return Outcome::Unavailable;
+        }
+        let outcome = match rx.recv() {
+            Ok(Ok(())) => key_test::run_confirmed(expected),
+            Ok(Err(outcome)) => outcome,
+            Err(_) => Outcome::Unavailable,
         };
-        let outcome = key_test::run(expected, owner.0);
         if outcome != Outcome::Cancelled {
             *target = None;
         }
@@ -82,13 +109,17 @@ enum Page {
 }
 
 #[tauri::command]
-fn open_page(page: Page) -> Result<(), String> {
+async fn open_page(page: Page) -> Result<(), String> {
     let url = match page {
         Page::Tools => "https://www.cyber.mil/pki-pke/tools-configuration-files/",
         Page::Help => "https://www.cyber.mil/pki-pke/help/",
         Page::SignIn => "https://www.cyber.mil/",
     };
-    open::that(url).map_err(|_| format!("Open {url} in your browser."))
+    tauri::async_runtime::spawn_blocking(move || {
+        open::that(url).map_err(|_| format!("Open {url} in your browser."))
+    })
+    .await
+    .map_err(|_| format!("Open {url} in your browser."))?
 }
 
 pub fn run() {

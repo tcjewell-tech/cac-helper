@@ -4,7 +4,7 @@ use crate::reader::Authentication;
 use sha2::{Digest, Sha256};
 use std::{ptr, slice};
 use windows_sys::Win32::{
-    Foundation::{GetLastError, CRYPT_E_NOT_FOUND, ERROR_NO_MORE_FILES},
+    Foundation::{GetLastError, CRYPT_E_NOT_FOUND, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES},
     Security::Cryptography::*,
 };
 
@@ -18,11 +18,11 @@ pub struct Inventory {
 }
 
 pub struct Root {
-    pub sha256: String,
+    pub sha256: [u8; 32],
     pub current: bool,
 }
 
-pub fn inventory() -> Result<Inventory, ()> {
+pub fn inventory(targets: &[[u8; 32]]) -> Result<Inventory, ()> {
     let mut stores = Inventory::default();
     for location in [
         CERT_SYSTEM_STORE_LOCAL_MACHINE,
@@ -30,21 +30,22 @@ pub fn inventory() -> Result<Inventory, ()> {
     ] {
         for name in ["ROOT", "Disallowed", "CA"] {
             visit(location, name, |cert| {
+                if name == "ROOT" {
+                    stores.misplaced |= cert.is_interop_cross_certificate();
+                }
+                let digest: [u8; 32] = Sha256::digest(cert.der()).into();
+                if !targets.contains(&digest) {
+                    return;
+                }
                 let entry = Root {
-                    sha256: format!("{:x}", Sha256::digest(cert.der())),
+                    sha256: digest,
                     current: cert.current(),
                 };
                 match name {
                     "Disallowed" => stores.blocked.push(entry),
                     "CA" => stores.intermediates.push(entry),
-                    _ => {
-                        stores.misplaced |= cert.is_interop_cross_certificate();
-                        if location == CERT_SYSTEM_STORE_LOCAL_MACHINE {
-                            stores.machine.push(entry);
-                        } else {
-                            stores.user.push(entry);
-                        }
-                    }
+                    _ if location == CERT_SYSTEM_STORE_LOCAL_MACHINE => stores.machine.push(entry),
+                    _ => stores.user.push(entry),
                 }
             })?;
         }
@@ -52,11 +53,31 @@ pub fn inventory() -> Result<Inventory, ()> {
     Ok(stores)
 }
 
+fn auth_rank(auth: Authentication) -> u8 {
+    match auth {
+        Authentication::Matched => 5,
+        Authentication::OtherProvider => 4,
+        Authentication::NoKeyLink => 3,
+        Authentication::NotCurrent => 2,
+        Authentication::StoreUnavailable => 1,
+        Authentication::NotInWindows | Authentication::CertificateUnreadable => 0,
+    }
+}
+
+fn prefer_authentication(current: Authentication, candidate: Authentication) -> Authentication {
+    if auth_rank(candidate) > auth_rank(current) {
+        candidate
+    } else {
+        current
+    }
+}
+
 pub fn authentication(der: &[u8]) -> Authentication {
     let mut result = Authentication::NotInWindows;
     let scanned = visit(CERT_SYSTEM_STORE_CURRENT_USER, "MY", |cert| {
         if cert.der() == der && result != Authentication::Matched {
-            result = classify(cert.current(), cert.provider());
+            let candidate = classify(cert.current(), cert.provider());
+            result = prefer_authentication(result, candidate);
         }
     });
     if scanned.is_err() {
@@ -187,14 +208,18 @@ impl Certificate<'_> {
                     buf.len() as u32,
                 )
             };
-            String::from_utf16_lossy(&buf[..len.saturating_sub(1) as usize]).to_ascii_lowercase()
+            String::from_utf16_lossy(&buf[..len.saturating_sub(1) as usize])
         };
-        let subject = name(0);
-        let issuer = name(CERT_NAME_ISSUER_FLAG);
-        let interop = |s: &str| s.contains("interoperability root") || s.contains("irca");
-        (subject.starts_with("dod root ca ") && interop(&issuer))
-            || (issuer.starts_with("dod root ca ") && interop(&subject))
+        is_interop_names(&name(0), &name(CERT_NAME_ISSUER_FLAG))
     }
+}
+
+fn is_interop_names(subject: &str, issuer: &str) -> bool {
+    let subject = subject.to_ascii_lowercase();
+    let issuer = issuer.to_ascii_lowercase();
+    let interop = |s: &str| s.contains("interoperability root") || s.contains("irca");
+    (subject.starts_with("dod root ca ") && interop(&issuer))
+        || (issuer.starts_with("dod root ca ") && interop(&subject))
 }
 
 fn visit(location: u32, name: &str, mut action: impl FnMut(Certificate<'_>)) -> Result<(), ()> {
@@ -211,7 +236,11 @@ fn visit(location: u32, name: &str, mut action: impl FnMut(Certificate<'_>)) -> 
             wide.as_ptr().cast(),
         );
         if store.is_null() {
-            return Err(());
+            return if GetLastError() == ERROR_FILE_NOT_FOUND {
+                Ok(())
+            } else {
+                Err(())
+            };
         }
         let mut ctx = ptr::null_mut();
         let result = loop {
@@ -254,5 +283,92 @@ mod tests {
             classify(true, Provider::MicrosoftSmartCard),
             Authentication::Matched
         );
+    }
+
+    #[test]
+    fn higher_precedence_authentication_status_is_preserved() {
+        assert_eq!(
+            prefer_authentication(Authentication::OtherProvider, Authentication::NoKeyLink),
+            Authentication::OtherProvider
+        );
+        assert_eq!(
+            prefer_authentication(Authentication::NoKeyLink, Authentication::OtherProvider),
+            Authentication::OtherProvider
+        );
+        assert_eq!(
+            prefer_authentication(Authentication::OtherProvider, Authentication::Matched),
+            Authentication::Matched
+        );
+    }
+
+    #[test]
+    fn identifies_interop_cross_certificate_names() {
+        assert!(is_interop_names(
+            "DoD Root CA 3",
+            "DoD Interoperability Root CA 2"
+        ));
+        assert!(is_interop_names(
+            "US DoD CCEB Interoperability Root CA 2",
+            "DoD Root CA 5"
+        ));
+        assert!(is_interop_names("DoD Root CA 6", "DoD IRCA 2"));
+        assert!(!is_interop_names("DoD Root CA 3", "DoD Root CA 3"));
+        assert!(!is_interop_names("Example CA", "Example Root"));
+    }
+
+    #[test]
+    fn provider_name_validates_bounds_alignment_and_termination() {
+        let wide: Vec<u16> = "Microsoft Smart Card Key Storage Provider"
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        let struct_bytes = size_of::<CRYPT_KEY_PROV_INFO>();
+        let total_bytes = struct_bytes + wide.len() * 2;
+        let mut buffer = vec![0usize; total_bytes.div_ceil(size_of::<usize>())];
+        let base = buffer.as_mut_ptr().cast::<u8>();
+        unsafe {
+            let prov_ptr = base.add(struct_bytes).cast::<u16>();
+            ptr::copy_nonoverlapping(wide.as_ptr(), prov_ptr, wide.len());
+            let info = base.cast::<CRYPT_KEY_PROV_INFO>();
+            (*info).pwszProvName = prov_ptr;
+        }
+        assert_eq!(
+            provider_name(&buffer, total_bytes).as_deref(),
+            Some("Microsoft Smart Card Key Storage Provider")
+        );
+        // Truncated length cuts off NUL terminator.
+        assert_eq!(provider_name(&buffer, total_bytes - 2), None);
+        // Length smaller than header or larger than backing slice.
+        assert_eq!(provider_name(&buffer, struct_bytes - 1), None);
+        assert_eq!(provider_name(&buffer, size_of_val(buffer.as_slice()) + 2), None);
+        // Misaligned (odd byte offset) pointer.
+        unsafe {
+            let info = buffer.as_mut_ptr().cast::<CRYPT_KEY_PROV_INFO>();
+            (*info).pwszProvName = base.add(struct_bytes + 1).cast::<u16>();
+        }
+        assert_eq!(provider_name(&buffer, total_bytes), None);
+        // Out-of-bounds and NULL pointers.
+        unsafe {
+            let info = buffer.as_mut_ptr().cast::<CRYPT_KEY_PROV_INFO>();
+            (*info).pwszProvName = base.add(total_bytes).cast::<u16>();
+        }
+        assert_eq!(provider_name(&buffer, total_bytes), None);
+        unsafe {
+            let info = buffer.as_mut_ptr().cast::<CRYPT_KEY_PROV_INFO>();
+            (*info).pwszProvName = ptr::null_mut();
+        }
+        assert_eq!(provider_name(&buffer, total_bytes), None);
+    }
+
+    #[test]
+    fn missing_store_is_treated_as_empty() {
+        let mut seen = 0;
+        let result = visit(
+            CERT_SYSTEM_STORE_CURRENT_USER,
+            "CACHelperNonExistentTestStore_9F2A",
+            |_| seen += 1,
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(seen, 0);
     }
 }

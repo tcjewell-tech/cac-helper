@@ -27,13 +27,15 @@ jobs:
         with:
           workspaces: src-tauri
       - run: cargo test --locked
+      - run: cargo clippy --locked --all-targets -- -D warnings
 
   frontend:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # P2.9: backend strings are untrusted, so no innerHTML anywhere in the UI.
-      - run: "! grep -n innerHTML src/*.js"
+      # P2.9: backend strings are untrusted, so no HTML injection sinks in the UI.
+      - run: "! grep -En '(innerHTML|outerHTML|insertAdjacentHTML|document\\.write)' src/*.js"
+      - run: "! grep -Ein '(^|[^a-z0-9_-])on[a-z]+[[:space:]]*=' src/index.html"
       - uses: actions/setup-node@v4
         with:
           node-version: 24
