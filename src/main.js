@@ -15,10 +15,40 @@ function el(tag, text, className) {
   return node;
 }
 
+// A thumbprint gets its own line, because people compare it with a Windows prompt.
+const THUMBPRINT = /((?:[0-9A-F]{8} ){4}[0-9A-F]{8})/;
+function listItem(text) {
+  const node = el("li");
+  node.append(...text.split(THUMBPRINT).map((part, i) => i % 2 ? el("code", part) : part));
+  return node;
+}
+
 function list(tag, items) {
   const node = el(tag);
-  node.append(...items.map(item => el("li", item)));
+  node.append(...items.map(listItem));
   return node;
+}
+
+const RING = "M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19z";
+const ICONS = { pass: "M5 12.5l4.5 4.5L19 7.5", warn: RING + "M12 7.5v5M12 16.5v.01", wait: "M6 12h12", fail: RING + "M9 9l6 6M15 9l-6 6" };
+function badge(state) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "badge");
+  svg.setAttribute("aria-hidden", "true");
+  path.setAttribute("d", ICONS[state]);
+  svg.append(path);
+  return svg;
+}
+
+// Each contact on the drawn chip is one setup check. It fills when that check passes.
+function drawCard(checks, checking = false) {
+  const art = byId("card-art");
+  const passed = i => checks?.[i]?.result[0] === "pass";
+  art.classList.toggle("checking", checking);
+  art.classList.toggle("absent", !passed(0) && !checking);
+  art.querySelectorAll(".pad").forEach((pad, i) => pad.classList.toggle("on", passed(0) && passed(i)));
 }
 
 const today = () => new Date().toLocaleDateString("en-CA");
@@ -43,11 +73,7 @@ function renderCheck(check, expanded, windows) {
   const [state, title, hint] = check.result;
   const row = el("details", null, state);
   const heading = el("summary");
-  const label = el("span", check.label, "label");
-  label.append(el("span", title, "description"));
-  const badge = el("span", { pass: "✓", warn: "!", wait: "–", fail: "×" }[state], "badge");
-  badge.setAttribute("aria-hidden", "true");
-  heading.append(badge, label);
+  heading.append(badge(state), el("span", check.label, "label"), el("span", title, "description"));
   const body = el("div", null, "body");
   body.append(el("p", hint));
   if (check.readerHelp) {
@@ -140,7 +166,7 @@ async function copyReport() {
 
 function renderSteps(cause, steps) {
   byId("cause").textContent = cause;
-  byId("steps").replaceChildren(...steps.map(step => el("li", step)));
+  byId("steps").replaceChildren(...steps.map(listItem));
   updateReport();
 }
 
@@ -180,6 +206,7 @@ function render(data, result = null) {
   byId("checks").replaceChildren(...model.checks.map(check =>
     renderCheck(check, (check === model.first && !model.ready) || check.help, model.windows)
   ));
+  drawCard(model.checks);
   if (!result) byId("checked").textContent = "Checked " + new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   byId("key-test").hidden = !model.windows;
   byId("test-btn").hidden = !model.canTest;
@@ -200,7 +227,11 @@ function render(data, result = null) {
     if (["PinRejected", "PinBlocked"].includes(result)) status.append(pageButton("Find an ID card office ↗", "IdCardOffice"));
   }
   const browser = model.windows ? "Chrome or Edge" : "Safari";
-  byId("instructions").textContent = "Use " + browser + " to sign in to the site you need, or try Login with DoD CAC at www.cyber.mil. " + (model.tip || "Choose the PIV Authentication certificate.") + " Enter your PIN only in the system smart card prompt. " + browserHint(data, model.windows);
+  byId("instructions").replaceChildren(...[
+    "Use " + browser + " to sign in to the site you need, or try Login with DoD CAC at www.cyber.mil. " + browserHint(data, model.windows),
+    model.tip || "Choose the PIV Authentication certificate.",
+    "Enter your PIN only in the system smart card prompt.",
+  ].map(listItem));
   byId("sign-in").hidden = model.stop;
   optional(data);
   renderNotes(model.notes);
@@ -259,6 +290,7 @@ async function refresh(automatic = false) {
   button.disabled = true;
   button.textContent = "Checking…";
   if (!automatic) {
+    drawCard(null, true);
     summary("Local checks", "Checking your setup…", "No PIN needed.");
     clearResults();
   }
@@ -271,6 +303,7 @@ async function refresh(automatic = false) {
     render(await invoke("check_all"));
   } catch {
     clearResults();
+    drawCard(null);
     summary("Check unavailable", "Couldn’t finish the checks", "Run CAC Helper as a desktop app. Reconnect the reader and try again.");
   } finally {
     button.disabled = false;

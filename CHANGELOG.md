@@ -23,6 +23,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Give tested steps for DISA InstallRoot when DoD roots are missing. Add DoD Root CA 6 first, because InstallRoot can't update without it (ADR-009).
 - Run all UI tests in CI.
 
+### Visual design
+- Draw the card in the top panel. Its four chip contacts are the four setup checks, and each one turns gold when its check passes.
+- Keep passed checks quiet and give color only to problems. Number the steps and put the thumbprint in its own box.
+- Improve the dark theme, the narrow layout and the contrast of borders and text.
+
 ### Local Windows build
 - Added middleware readiness based on the live card's Windows key provider and an optional, user-confirmed local authentication test. Windows handles PIN prompts and signs a fresh random challenge. CAC Helper verifies the signature locally.
 - Added a single read-only check and guided browser sign-in. Reader checks filter SIM readers and distinguish service, card, PIV and legacy application responses.

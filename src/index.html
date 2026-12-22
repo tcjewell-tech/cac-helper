@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>CAC Helper</title>
   <link rel="stylesheet" href="styles.css">
   <script type="module" src="main.js"></script>
@@ -10,14 +11,24 @@
 <body>
   <main>
     <header>
-      <span class="chip" aria-hidden="true"></span>
+      <span class="mark" aria-hidden="true"></span>
       <h1>CAC Helper</h1>
       <button id="refresh" type="button">Check again</button>
     </header>
     <section class="summary" aria-live="polite" aria-atomic="true">
-      <p id="eyebrow">Local checks</p>
-      <h2 id="next">Checking your setup…</h2>
+      <div class="next-title">
+        <p id="eyebrow">Local checks</p>
+        <h2 id="next">Checking your setup…</h2>
+      </div>
       <p id="hint">You won’t need your PIN for these checks.</p>
+      <svg id="card-art" class="checking" viewBox="0 0 176 112" aria-hidden="true">
+        <rect class="plastic" x="1" y="1" width="174" height="110" rx="10"/>
+        <path class="print" d="M104 40h52M104 52h36M104 64h44"/>
+        <path class="pad" d="M28 32h23v21a8 8 0 0 0-5 3H20V40a8 8 0 0 1 8-8z"/>
+        <path class="pad" d="M55 32h23a8 8 0 0 1 8 8v16H60a8 8 0 0 0-5-3z"/>
+        <path class="pad" d="M20 60h26a8 8 0 0 0 5 3v21H28a8 8 0 0 1-8-8z"/>
+        <path class="pad" d="M60 60h26v16a8 8 0 0 1-8 8H55V63a8 8 0 0 0 5-3z"/>
+      </svg>
     </section>
     <section aria-labelledby="check-heading">
       <div class="section-heading">
@@ -55,10 +66,13 @@
     </section>
     <section id="sign-in" hidden aria-labelledby="signin-heading">
       <h2 id="signin-heading">Try your CAC</h2>
-      <p id="instructions"></p>
+      <ol id="instructions"></ol>
       <div class="actions">
         <button class="primary" id="login" type="button">Open DoD Cyber Exchange ↗</button>
         <button id="milconnect" type="button">Open milConnect ↗</button>
+      </div>
+      <div class="outcome" role="group" aria-labelledby="outcome-label">
+        <span id="outcome-label">Did the sign-in work?</span>
         <button id="success" type="button">It worked</button>
         <button id="failure" type="button">It failed</button>
       </div>
@@ -80,6 +94,7 @@
         </div>
       </div>
     </section>
+    <div class="more">
     <details id="extra" hidden>
       <summary>Firefox details</summary>
       <div id="optional"></div>
@@ -95,6 +110,7 @@
         </div>
       </div>
     </details>
+    </div>
     <p id="link-error" role="alert"></p>
     <footer>Unofficial tool. Not endorsed by DoD. Checks run locally. CAC Helper never receives your PIN or changes certificates. When you select It worked, it saves the check results on this PC.</footer>
   </main>
