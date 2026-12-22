@@ -85,7 +85,10 @@ test("root steps add DoD Root CA 6 first only when it isn’t trusted yet", () =
 test("keychain presence alone is not a trust decision on Mac", () => {
   const data = fixture("ManualCheck", "SystemKeychain");
   data.platform = "macos";
+  // The Mac build never asks the card for its PIN count.
+  data.reader.readers[0].pin_tries = null;
   const model = guide(data);
+  assert.equal(model.pin, "");
   assert.equal(model.ready, false);
   assert.equal(model.checks[2].result[0], "wait");
   assert.equal(model.checks[2].tools, false);

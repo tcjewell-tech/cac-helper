@@ -389,6 +389,8 @@ export function guide(data, testResult = null) {
   }
   const notes = testResult === "CheckAgain" ? [] : notesFor(data, selected);
   const certificates = testResult === "CheckAgain" ? [] : cardCertificates(selected);
+  // Only the Windows build asks the card for its PIN count.
+  const pin = windows ? pinText(selected?.pin_tries, testResult) : "";
   const tip = certificates.length ? pickerTip(selected) : "";
-  return { checks, notes, certificates, tip, pin: pinText(selected?.pin_tries, testResult), lowTries, ready, first, next, hint, windows, canTest, test, multiple, stop };
+  return { checks, notes, certificates, tip, pin, lowTries, ready, first, next, hint, windows, canTest, test, multiple, stop };
 }

@@ -29,8 +29,7 @@ function list(tag, items) {
   return node;
 }
 
-const RING = "M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19z";
-const ICONS = { pass: "M5 12.5l4.5 4.5L19 7.5", warn: RING + "M12 7.5v5M12 16.5v.01", wait: "M6 12h12", fail: RING + "M9 9l6 6M15 9l-6 6" };
+const ICONS = { pass: "M6 12.5l4 4 8-9", warn: "M12 6.5v6.5M12 17v.01", wait: "M8 12h8", fail: "M8 8l8 8M16 8l-8 8" };
 function badge(state) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
@@ -42,13 +41,32 @@ function badge(state) {
   return svg;
 }
 
-// Each contact on the drawn chip is one setup check. It fills when that check passes.
-function drawCard(checks, checking = false) {
-  const art = byId("card-art");
-  const passed = i => checks?.[i]?.result[0] === "pass";
-  art.classList.toggle("checking", checking);
-  art.classList.toggle("absent", !passed(0) && !checking);
-  art.querySelectorAll(".pad").forEach((pad, i) => pad.classList.toggle("on", passed(0) && passed(i)));
+const NO_CARD = { ReaderReadyNoCard: "out", NoReaderFound: "unplugged", PcscServiceUnavailable: "unplugged", CheckFailed: "unplugged" };
+
+// One trace runs from the chip to each check. Gold means that the check passed,
+// a gap means that it found a problem, and dashes mean that the user must confirm it.
+function drawBoard() {
+  const board = byId("board").getBoundingClientRect();
+  const scale = board.width / 168;
+  const inserted = byId("app").dataset.card === "in";
+  const rows = [...byId("checks").children];
+  byId("reader").setAttribute("transform", "scale(" + scale + ")");
+  [...byId("traces").children].forEach((trace, i) => {
+    const row = rows[i];
+    const state = row?.className ?? "none";
+    trace.setAttribute("class", state + (inserted ? " live" : ""));
+    const [rest, lit] = trace.children;
+    if (!row) return;
+    const box = row.firstChild.getBoundingClientRect();
+    const x = (105 - 14 * i) * scale;
+    const y = box.top + box.height / 2 - board.top;
+    const start = "M" + x + " " + 130 * scale;
+    const bend = 12 * scale;
+    const end = "V" + (y - bend) + "l" + bend + " " + bend + "H" + board.width;
+    const broken = inserted && ["warn", "fail"].includes(state);
+    rest.setAttribute("d", broken ? "M" + x + " " + (y - bend - 8) + end : start + end);
+    lit.setAttribute("d", broken ? start + "V" + (y - bend - 24) : start + end);
+  });
 }
 
 const today = () => new Date().toLocaleDateString("en-CA");
@@ -69,17 +87,22 @@ function pageButton(title, page) {
   return button;
 }
 
-function renderCheck(check, expanded, windows) {
+function renderCheck(check, expanded, windows, shown) {
   const [state, title, hint] = check.result;
   const row = el("details", null, state);
   const heading = el("summary");
   heading.append(badge(state), el("span", check.label, "label"), el("span", title, "description"));
   const body = el("div", null, "body");
-  body.append(el("p", hint));
+  // The top of the page already shows the first problem’s hint, so start with its steps.
+  if (hint !== shown || !check.steps?.length) body.append(el("p", hint));
   if (check.readerHelp) {
     body.append(el("p", "If it’s already plugged in, try a different USB port. Look under Smart card readers in Device Manager."));
   }
-  if (check.steps?.length) body.append(list("ol", check.steps));
+  if (check.steps?.length) {
+    const steps = list("ol", check.steps);
+    steps.className = "steps";
+    body.append(steps);
+  }
   if (check.path?.length) {
     body.append(el("p", "Who issued your certificate:"));
     const path = list("ol", check.path);
@@ -121,16 +144,19 @@ function renderNotes(notes) {
   byId("notes").hidden = !notes.length;
 }
 
-function renderCard(model) {
-  byId("pin").textContent = model.pin;
-  byId("pin").className = model.lowTries && !model.test ? "low" : "";
-  byId("tip").textContent = model.tip;
+function renderSignIn(data, model) {
+  const browser = model.windows ? "Chrome or Edge" : "Safari";
+  byId("open-site").textContent = "Use " + browser + " to sign in to the site you need, or try Login with DoD CAC at www.cyber.mil. " + browserHint(data, model.windows);
+  byId("tip").textContent = model.tip || "Choose the PIV Authentication certificate.";
   byId("cert-list").replaceChildren(...model.certificates.map(cert => {
     const item = el("li", null, cert.pick ? "pick" : "");
     item.append(el("strong", cert.name), el("p", cert.use), el("p", cert.status));
     return item;
   }));
-  byId("card").hidden = !model.certificates.length && !model.pin;
+  // The number of tries is the part to notice.
+  byId("pin").replaceChildren(...model.pin.replace(/(\d)\.$/, "$1").split(/(\d+)/).map((part, i) => i % 2 ? el("b", part) : part));
+  byId("pin").className = model.lowTries && !model.test ? "low" : "";
+  byId("sign-in").hidden = model.stop;
 }
 
 function renderHistory(data) {
@@ -144,9 +170,13 @@ function renderHistory(data) {
   byId("change-list").replaceChildren(...changed.map(c => el("li", c.name + ": " + c.before + " → " + c.now)));
 }
 
+const symptom = () => document.querySelector("input[name=symptom]:checked")?.value ?? "";
+
 function updateReport() {
+  // Old results stay on screen during a check, but there is no scan to report.
+  if (!lastScan) return;
   byId("report").value = report(lastScan, lastReport, {
-    version, signIn, symptom: byId("symptom").value, date: today(), saved: load(localStorage),
+    version, signIn, symptom: symptom(), date: today(), saved: load(localStorage),
     error: explain(byId("error-text").value, lastReport)?.title,
   });
   byId("copy-status").textContent = "";
@@ -172,12 +202,20 @@ function renderSteps(cause, steps) {
 
 function renderAdvice() {
   byId("error-text").value = "";
-  renderSteps("", advice(byId("symptom").value, lastScan, lastReport));
+  // Show the steps under the answer that was selected.
+  document.querySelector("input[name=symptom]:checked").parentNode.after(byId("answer"));
+  renderSteps("", advice(symptom(), lastScan, lastReport));
+}
+
+function clearSymptom() {
+  const chosen = document.querySelector("input[name=symptom]:checked");
+  if (chosen) chosen.checked = false;
 }
 
 function renderError() {
   const text = byId("error-text").value.trim();
-  byId("symptom").value = "";
+  clearSymptom();
+  byId("paste").after(byId("answer"));
   const found = explain(text, lastReport);
   renderSteps(found ? found.title : text ? "This message isn’t in the list. Choose the closest answer above." : "", found?.steps ?? []);
 }
@@ -188,8 +226,7 @@ function browserHint(data, windows) {
   return windows ? "The link opens in your default browser. Use Chrome or Edge if you can." : "The link opens in your default browser.";
 }
 
-function summary(eyebrow, title, hint) {
-  byId("eyebrow").textContent = eyebrow;
+function summary(title, hint) {
   byId("next").textContent = title;
   byId("hint").textContent = hint;
 }
@@ -202,11 +239,12 @@ let signIn = null;
 let version = "";
 function render(data, result = null) {
   const model = guide(data, result);
-  summary(model.ready ? "Ready for browser sign-in" : "Next step", model.next, model.hint);
+  summary(model.next, model.hint);
   byId("checks").replaceChildren(...model.checks.map(check =>
-    renderCheck(check, (check === model.first && !model.ready) || check.help, model.windows)
+    renderCheck(check, (check === model.first && !model.ready) || check.help, model.windows, model.hint)
   ));
-  drawCard(model.checks);
+  byId("app").dataset.card = NO_CARD[data.reader.outcome] ?? "in";
+  drawBoard();
   if (!result) byId("checked").textContent = "Checked " + new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   byId("key-test").hidden = !model.windows;
   byId("test-btn").hidden = !model.canTest;
@@ -226,16 +264,9 @@ function render(data, result = null) {
     status.append(el("strong", title), el("p", detail));
     if (["PinRejected", "PinBlocked"].includes(result)) status.append(pageButton("Find an ID card office ↗", "IdCardOffice"));
   }
-  const browser = model.windows ? "Chrome or Edge" : "Safari";
-  byId("instructions").replaceChildren(...[
-    "Use " + browser + " to sign in to the site you need, or try Login with DoD CAC at www.cyber.mil. " + browserHint(data, model.windows),
-    model.tip || "Choose the PIV Authentication certificate.",
-    "Enter your PIN only in the system smart card prompt.",
-  ].map(listItem));
-  byId("sign-in").hidden = model.stop;
   optional(data);
   renderNotes(model.notes);
-  renderCard(model);
+  renderSignIn(data, model);
   renderHistory(data);
   lastReport = model;
   lastScan = data;
@@ -244,10 +275,17 @@ function render(data, result = null) {
   updateReport();
 }
 
+// Keeps the selected answer visible on its button.
+function setSignIn(value) {
+  signIn = value;
+  byId("success").setAttribute("aria-pressed", value === "worked");
+  byId("failure").setAttribute("aria-pressed", value === "failed");
+}
+
 function clearSignIn() {
-  signIn = null;
+  setSignIn(null);
   byId("trouble").hidden = true;
-  byId("symptom").value = "";
+  clearSymptom();
   byId("error-text").value = "";
   byId("cause").textContent = "";
   byId("steps").replaceChildren();
@@ -255,7 +293,7 @@ function clearSignIn() {
 }
 
 function clearResults() {
-  for (const id of ["sign-in", "extra", "key-test", "notes", "card", "history", "support"]) byId(id).hidden = true;
+  for (const id of ["sign-in", "extra", "key-test", "notes", "history", "support"]) byId(id).hidden = true;
   for (const id of ["checks", "checked", "link-error", "test-result"]) byId(id).replaceChildren();
   byId("test-result").className = "";
 }
@@ -290,11 +328,12 @@ async function refresh(automatic = false) {
   button.disabled = true;
   button.textContent = "Checking…";
   if (!automatic) {
-    drawCard(null, true);
-    summary("Local checks", "Checking your setup…", "No PIN needed.");
-    clearResults();
+    byId("app").classList.add("checking");
+    byId("checked").textContent = "";
+    byId("link-error").textContent = "";
+    summary("Checking your setup…", "No PIN needed.");
   }
-  // These buttons need results, and an automatic check leaves them on screen.
+  // These buttons need results, and the last results stay on screen during a check.
   byId("sign-in").inert = true;
   clearSignIn();
   lastReport = null;
@@ -303,11 +342,13 @@ async function refresh(automatic = false) {
     render(await invoke("check_all"));
   } catch {
     clearResults();
-    drawCard(null);
-    summary("Check unavailable", "Couldn’t finish the checks", "Run CAC Helper as a desktop app. Reconnect the reader and try again.");
+    byId("app").dataset.card = "unplugged";
+    drawBoard();
+    summary("Couldn’t finish the checks", "Run CAC Helper as a desktop app. Reconnect the reader and try again.");
   } finally {
     button.disabled = false;
     button.textContent = "Check again";
+    byId("app").classList.remove("checking");
     byId("sign-in").inert = false;
     lastScanTime = Date.now();
   }
@@ -333,12 +374,16 @@ async function watchReader() {
   setTimeout(watchReader, 2000);
 }
 
-byId("symptom").append(...SYMPTOMS.map(([id, label]) => {
-  const option = el("option", label);
-  option.value = id;
-  return option;
+byId("symptoms").append(...SYMPTOMS.map(([id, text]) => {
+  const label = el("label");
+  const input = el("input");
+  input.type = "radio";
+  input.name = "symptom";
+  input.value = id;
+  label.append(input, text);
+  return label;
 }));
-byId("symptom").addEventListener("change", renderAdvice);
+byId("symptoms").addEventListener("change", renderAdvice);
 byId("error-text").addEventListener("input", renderError);
 byId("forget").addEventListener("click", () => {
   if (!forget(localStorage)) return;
@@ -357,8 +402,8 @@ byId("login").addEventListener("click", () => openPage("SignIn"));
 byId("help").addEventListener("click", () => openPage("Help"));
 byId("success").addEventListener("click", () => {
   clearSignIn();
-  signIn = "worked";
-  summary("Your result", "Sign-in worked", "You confirmed access to that site. Other sites may have separate access requirements.");
+  setSignIn("worked");
+  summary("Sign-in worked", "You confirmed access to that site. Other sites may have separate access requirements.");
   // The card may already be out of the reader, so use the last one checked.
   byId("feedback").textContent = save(localStorage, snapshot({ ...lastScan, reader: cardReader ?? lastScan.reader }, today()))
     ? "Saved. If sign-in stops working, CAC Helper can show what changed."
@@ -367,12 +412,14 @@ byId("success").addEventListener("click", () => {
   updateReport();
 });
 byId("failure").addEventListener("click", () => {
-  signIn = "failed";
+  setSignIn("failed");
   byId("trouble").hidden = false;
-  summary("Your result", "Sign-in didn’t work", lastReport?.first?.result[2] || "Check the symptoms below, then try again.");
+  summary("Sign-in didn’t work", lastReport?.first?.result[2] || "Check the symptoms below, then try again.");
   byId("feedback").replaceChildren();
   updateReport();
 });
 window.__TAURI__?.app.getVersion().then(value => { version = value; }, () => {})
   .then(() => lastScan && updateReport());
+// Opening a check or resizing the window moves the rows.
+new ResizeObserver(drawBoard).observe(byId("app"));
 refresh().then(watchReader);

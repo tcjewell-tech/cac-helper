@@ -11,8 +11,8 @@
     "windows": [
       {
         "title": "CAC Helper",
-        "width": 660,
-        "height": 780,
+        "width": 760,
+        "height": 820,
         "minWidth": 380,
         "minHeight": 420,
         "resizable": true,
