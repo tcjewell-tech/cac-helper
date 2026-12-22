@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Check service states, certificate expiry, expired DoD certificates, the Firefox version and policies, and the default browser.
 - Check again when a reader or card changes, and wait for Windows to copy the certificate.
 - Add a support report without names, card numbers, serial numbers or PINs.
+- Give tested steps for DISA InstallRoot when DoD roots are missing. Add DoD Root CA 6 first, because InstallRoot can't update without it (ADR-009).
 - Run all UI tests in CI.
 
 ### Local Windows build

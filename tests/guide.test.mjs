@@ -63,6 +63,25 @@ test("guide to InstallRoot only on missing, misplaced or outdated roots", () => 
   assert.equal(guide(input).first.tools, false);
 });
 
+test("root steps add DoD Root CA 6 first only when it isn’t trusted yet", () => {
+  const steps = (root, location, platform = "windows") => {
+    const data = fixture();
+    data.platform = platform;
+    data.trust.roots[root][1] = location;
+    return guide(data).checks[2].steps;
+  };
+  const installRoot = steps(0, "Missing");
+  assert.equal(installRoot.length, 3);
+  assert.match(installRoot[1], /Online Update.*Install Certificates/);
+  for (const location of ["Missing", "IntermediateOnly"]) {
+    const all = steps(2, location);
+    assert.match(all[4], /D37ECF61 C0B4ED88 681EF363 0C4E2FC7 87B37AEF/);
+    assert.deepEqual(all.slice(-3), installRoot);
+  }
+  for (const location of ["Account", "Blocked", "Unknown"]) assert.deepEqual(steps(2, location), []);
+  assert.deepEqual(steps(2, "Missing", "macos"), []);
+});
+
 test("keychain presence alone is not a trust decision on Mac", () => {
   const data = fixture("ManualCheck", "SystemKeychain");
   data.platform = "macos";

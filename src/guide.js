@@ -141,7 +141,7 @@ function notesFor(data, selected) {
   }
   if (selected?.chain === "IssuerMissing") {
     const missing = selected.issuers?.at(-1);
-    notes.push([missing?.toLowerCase().startsWith("dod ") ? missing + " isn’t on this PC" : "An issuing certificate isn’t on this PC", "It’s part of your certificate chain. Windows can often download it during sign-in. If sign-in fails, DISA’s InstallRoot can add the DoD intermediate certificates."]);
+    notes.push([missing?.toLowerCase().startsWith("dod ") ? missing + " isn’t on this PC" : "An issuing certificate isn’t on this PC", "It’s part of your certificate chain. Windows can often download it during sign-in. If sign-in fails, DISA’s InstallRoot can add it. In InstallRoot, select Online Update first, then Install Certificates."]);
   }
   if (selected?.chain === "OtherRoot") {
     notes.push(["Your certificate chain ends at a different root", "A cross-certificate can cause this. If a site rejects your CAC, ask your support desk to review the DoD certificates on this PC."]);
@@ -232,12 +232,28 @@ export function readerTitle(outcome) {
   return (READER[outcome] || READER.CheckFailed)[1];
 }
 
+// InstallRoot’s built-in list is older than DoD Root CA 6, and its update server
+// needs that root. So a PC without it can’t update InstallRoot (ADR-009).
+const ADD_ROOT_6 = [
+  "InstallRoot can’t update itself until this PC trusts DoD Root CA 6, so add that root first. Select Find DISA InstallRoot below. Download “PKI CA Certificate Bundles: PKCS#7 for DoD PKI Only”.",
+  "Extract the ZIP file. Open the file with DoD_Root_CA_6 in its name, then open the folders in that window until you see the certificates.",
+  "Open DoD Root CA 6. Select Install Certificate, keep Current User and select Next.",
+  "Select “Place all certificates in the following store”, then Browse. Choose Trusted Root Certification Authorities, then select OK, Next and Finish.",
+  "Windows shows a security warning with a thumbprint. Select Yes only if it is D37ECF61 C0B4ED88 681EF363 0C4E2FC7 87B37AEF. If it’s different, select No and contact DoD PKI support.",
+];
+const RUN_INSTALLROOT = [
+  "Select Find DISA InstallRoot below. Download InstallRoot and install it, then open it from the Start menu.",
+  "On the Home tab, select Online Update. When it finishes, select Install Certificates.",
+  "Select Check again in CAC Helper. If InstallRoot shows a signature or update error, stop and contact DoD PKI support.",
+];
+
 function rootCheck(trust, windows, chain) {
   const locations = trust.roots.map(([, location]) => location);
   const details = trust.roots.map(([name, location]) => [name, LOCATIONS[location] || LOCATIONS.Unknown]);
   const supported = windows ? ["Account", "Machine"] : ["SystemKeychain"];
   const count = locations.filter(loc => supported.includes(loc)).length;
   let tools = false;
+  let steps = [];
   let result;
   if (locations.includes("Blocked") || chain === "Blocked" || trust.misplaced) {
     result = ["warn", "Review the trust store", locations.includes("Blocked")
@@ -248,8 +264,12 @@ function rootCheck(trust, windows, chain) {
     result = ["warn", "Root check unavailable", "The certificate stores couldn’t be read. Check again before installing anything."];
   } else if (count < 3) {
     tools = true;
+    if (windows) {
+      const root6 = trust.roots.find(([name]) => name === "DoD Root CA 6")?.[1];
+      steps = [...(["Missing", "IntermediateOnly"].includes(root6) ? ADD_ROOT_6 : []), ...RUN_INSTALLROOT];
+    }
     result = ["warn", "DoD roots incomplete", windows
-      ? "Use DISA’s InstallRoot for Windows. Open the tool, select the DoD certificates for Microsoft, choose Install Certificates and check again. If signature verification fails, stop and contact DoD PKI support."
+      ? "Add them with DISA’s InstallRoot. Follow the steps in the DoD root certificates check."
       : "Follow DISA’s macOS guidance for the DoD PKI bundle. Check the System keychain and its trust settings."];
   } else if (!windows) {
     result = ["wait", "Roots present in Keychain", "Confirm trust settings in Keychain Access. This check only verifies presence."];
@@ -260,7 +280,7 @@ function rootCheck(trust, windows, chain) {
   }
   return {
     result, details,
-    tools,
+    tools, steps,
     help: result[0] === "warn",
   };
 }
