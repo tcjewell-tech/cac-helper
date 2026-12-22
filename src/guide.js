@@ -239,7 +239,7 @@ const ADD_ROOT_6 = [
   "Extract the ZIP file. Open the file with DoD_Root_CA_6 in its name, then open the folders in that window until you see the certificates.",
   "Open DoD Root CA 6. Select Install Certificate, keep Current User and select Next.",
   "Select “Place all certificates in the following store”, then Browse. Choose Trusted Root Certification Authorities, then select OK, Next and Finish.",
-  "Windows shows a security warning with a thumbprint. Select Yes only if it is D37ECF61 C0B4ED88 681EF363 0C4E2FC7 87B37AEF. If it’s different, select No and contact DoD PKI support.",
+  "Windows shows a security warning with a thumbprint. Compare it with this one: D37ECF61 C0B4ED88 681EF363 0C4E2FC7 87B37AEF Select Yes only if they match. If they’re different, select No and contact DoD PKI support.",
 ];
 const RUN_INSTALLROOT = [
   "Select Find DISA InstallRoot below. Download InstallRoot and install it, then open it from the Start menu.",
