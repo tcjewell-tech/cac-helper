@@ -1,5 +1,6 @@
+import { drawBoard, drawPattern, light } from "./board.js";
 import { explain } from "./errors.js";
-import { firefoxLines, guide } from "./guide.js";
+import { CHECKS, firefoxLines, guide } from "./guide.js";
 import { changes, forget, load, save, snapshot } from "./history.js";
 import { recheck } from "./recheck.js";
 import { report } from "./report.js";
@@ -29,8 +30,11 @@ function list(tag, items) {
   return node;
 }
 
-const ICONS = { pass: "M6 12.5l4 4 8-9", warn: "M12 6.5v6.5M12 17v.01", wait: "M8 12h8", fail: "M8 8l8 8M16 8l-8 8" };
+const ICONS = { pass: "M6 12.5l4 4 8-9", warn: "M12 6.5v6.5M12 17v.01", wait: "M9 9.4a3 3 0 1 1 4.4 2.6c-1 .5-1.4 1-1.4 2M12 17.6v.01", fail: "M8 8l8 8M16 8l-8 8" };
+// With a card in the reader, "wait" is a question that only the user can answer.
+// Without a card there is nothing to mark yet.
 function badge(state) {
+  if (state === "wait" && byId("app").dataset.card !== "in") return "";
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
   svg.setAttribute("viewBox", "0 0 24 24");
@@ -43,32 +47,6 @@ function badge(state) {
 
 const NO_CARD = { ReaderReadyNoCard: "out", NoReaderFound: "unplugged", PcscServiceUnavailable: "unplugged", CheckFailed: "unplugged" };
 
-// One trace runs from the chip to each check. Gold means that the check passed,
-// a gap means that it found a problem, and dashes mean that the user must confirm it.
-function drawBoard() {
-  const board = byId("board").getBoundingClientRect();
-  const scale = board.width / 168;
-  const inserted = byId("app").dataset.card === "in";
-  const rows = [...byId("checks").children];
-  byId("reader").setAttribute("transform", "scale(" + scale + ")");
-  [...byId("traces").children].forEach((trace, i) => {
-    const row = rows[i];
-    const state = row?.className ?? "none";
-    trace.setAttribute("class", state + (inserted ? " live" : ""));
-    const [rest, lit] = trace.children;
-    if (!row) return;
-    const box = row.firstChild.getBoundingClientRect();
-    const x = (105 - 14 * i) * scale;
-    const y = box.top + box.height / 2 - board.top;
-    const start = "M" + x + " " + 130 * scale;
-    const bend = 12 * scale;
-    const end = "V" + (y - bend) + "l" + bend + " " + bend + "H" + board.width;
-    const broken = inserted && ["warn", "fail"].includes(state);
-    rest.setAttribute("d", broken ? "M" + x + " " + (y - bend - 8) + end : start + end);
-    lit.setAttribute("d", broken ? start + "V" + (y - bend - 24) : start + end);
-  });
-}
-
 const today = () => new Date().toLocaleDateString("en-CA");
 
 async function openPage(page) {
@@ -80,6 +58,11 @@ async function openPage(page) {
   }
 }
 
+async function startSignIn(page) {
+  await openPage(page);
+  if (!signIn && !byId("link-error").textContent) reach(1);
+}
+
 function pageButton(title, page) {
   const button = el("button", title);
   button.type = "button";
@@ -87,43 +70,104 @@ function pageButton(title, page) {
   return button;
 }
 
-function renderCheck(check, expanded, windows, shown) {
-  const [state, title, hint] = check.result;
-  const row = el("details", null, state);
-  const heading = el("summary");
-  heading.append(badge(state), el("span", check.label, "label"), el("span", title, "description"));
-  const body = el("div", null, "body");
-  // The top of the page already shows the first problem’s hint, so start with its steps.
-  if (hint !== shown || !check.steps?.length) body.append(el("p", hint));
-  if (check.readerHelp) {
-    body.append(el("p", "If it’s already plugged in, try a different USB port. Look under Smart card readers in Device Manager."));
-  }
-  if (check.steps?.length) {
-    const steps = list("ol", check.steps);
-    steps.className = "steps";
-    body.append(steps);
-  }
+// A step that names a button has that button under it.
+const STEP_BUTTONS = [
+  ["DISA’s download page", () => pageButton("Open DISA’s download page", "Tools")],
+  ["Select Check again in CAC Helper", () => {
+    const button = el("button", "Check again");
+    button.type = "button";
+    button.addEventListener("click", () => {
+      scrollTo(0, 0);
+      byId("refresh").click();
+    });
+    return button;
+  }],
+];
+
+// Steps that the user has finished. A new check keeps them.
+const finished = new Set();
+function stepList(items) {
+  const steps = el("ol", null, "path");
+  steps.append(...items.map((text, i) => {
+    const step = listItem(text);
+    step.className = "node";
+    const box = el("input");
+    box.type = "checkbox";
+    box.checked = finished.has(text);
+    box.setAttribute("aria-label", "Step " + (i + 1) + " done");
+    box.addEventListener("change", () => {
+      finished[box.checked ? "add" : "delete"](text);
+      byId("rail").className = "";
+      draw();
+    });
+    step.prepend(box);
+    for (const [words, make] of STEP_BUTTONS) {
+      if (!text.includes(words)) continue;
+      step.append(make());
+      step.lastChild.className = "primary";
+    }
+    return step;
+  }));
+  return steps;
+}
+
+function facts(check) {
+  const node = el("details", null, "facts");
+  node.append(el("summary", "Technical details"));
   if (check.path?.length) {
-    body.append(el("p", "Who issued your certificate:"));
+    node.append(el("p", "Who issued your certificate:"));
     const path = list("ol", check.path);
-    path.className = "path";
-    body.append(path);
+    path.className = "issuers";
+    node.append(path);
   }
   for (const [name, status] of check.details) {
     const line = el("div", null, "evidence");
     line.append(el("span", name), el("strong", status));
-    body.append(line);
+    node.append(line);
   }
-  if (check.tools || check.help || check.office) {
-    const buttons = el("div", null, "actions");
-    if (check.tools) buttons.append(pageButton(windows ? "Find DISA InstallRoot ↗" : "DoD PKI tools ↗", "Tools"));
-    if (check.help) buttons.append(pageButton("DoD PKI help ↗", "Help"));
-    if (check.office) buttons.append(pageButton("Find an ID card office ↗", "IdCardOffice"));
-    body.append(buttons);
+  node.open = check.result[0] === "pass";
+  return node;
+}
+
+// The details of one contact open under the chip.
+function openCheck(check) {
+  const [state, title, hint] = check?.result ?? [];
+  const body = byId("detail-body");
+  byId("detail").hidden = !check;
+  for (const pad of byId("checks").children) pad.setAttribute("aria-expanded", pad.firstChild.textContent === check?.label);
+  body.replaceChildren();
+  if (check) {
+    byId("detail-heading").replaceChildren(badge(state), check.label);
+    byId("detail").className = state;
+    // The top of the page may already show this problem.
+    if (title !== byId("next").textContent) body.append(el("p", title, "title"));
+    if (hint !== byId("hint").textContent) body.append(el("p", hint));
+    if (check.readerHelp) {
+      body.append(el("p", "If it’s already plugged in, try a different USB port. Look under Smart card readers in Device Manager."));
+    }
+    if (check.steps?.length) body.append(el("p", "Select a number when you finish that step.", "tick"), stepList(check.steps));
+    if (check.tools || check.help || check.office) {
+      const buttons = el("div", null, "actions");
+      if (check.tools && !check.steps.length) buttons.append(pageButton("DoD PKI tools", "Tools"));
+      if (check.help) buttons.append(pageButton("DoD PKI help", "Help"));
+      if (check.office) buttons.append(pageButton("Find an ID card office", "IdCardOffice"));
+      if (!check.steps?.length) buttons.firstChild.className = "primary";
+      body.append(buttons);
+    }
+    if (check.path?.length || check.details.length) body.append(facts(check));
   }
-  row.append(heading, body);
-  row.open = expanded;
-  return row;
+  draw();
+}
+
+function renderPad(check) {
+  const [state, title] = check.result;
+  const pad = el("button", null, "pad");
+  pad.type = "button";
+  pad.dataset.state = state;
+  pad.setAttribute("aria-controls", "detail");
+  pad.append(el("span", check.label, "label"), el("span", title, "description"), badge(state));
+  pad.addEventListener("click", () => openCheck(pad.getAttribute("aria-expanded") === "true" ? null : check));
+  return pad;
 }
 
 function optional(data) {
@@ -144,19 +188,52 @@ function renderNotes(notes) {
   byId("notes").hidden = !notes.length;
 }
 
+function renderPrinted(facts) {
+  byId("printed").replaceChildren(...facts.map(([name, value]) => {
+    const fact = el("div", null, name === "PIN tries left" && value < 2 ? "low" : "");
+    fact.append(el("dt", name), el("dd", value));
+    return fact;
+  }));
+}
+
+// The number of tries is the part to notice.
+function renderPin(text) {
+  byId("pin").replaceChildren(...text.replace(/(\d)\./, "$1").split(/(\d+)/).map((part, i) => i % 2 ? el("b", part) : part));
+}
+
 function renderSignIn(data, model) {
   const browser = model.windows ? "Chrome or Edge" : "Safari";
-  byId("open-site").textContent = "Use " + browser + " to sign in to the site you need, or try Login with DoD CAC at www.cyber.mil. " + browserHint(data, model.windows);
+  byId("open-site").textContent = "Try Login with DoD CAC at www.cyber.mil, or open the site you need in " + browser + ". " + browserHint(data, model.windows);
   byId("tip").textContent = model.tip || "Choose the PIV Authentication certificate.";
-  byId("cert-list").replaceChildren(...model.certificates.map(cert => {
-    const item = el("li", null, cert.pick ? "pick" : "");
-    item.append(el("strong", cert.name), el("p", cert.use), el("p", cert.status));
+  const status = (cert, skip) => {
+    const line = el("p", null, "status");
+    line.append(...cert.status.split(" · ").filter(fact => fact !== skip).map(fact => el("span", fact)));
+    return line;
+  };
+  // The browser’s list shows the issuer, so that is the large text.
+  const pick = model.certificates.find(cert => cert.pick);
+  const others = model.certificates.filter(cert => cert !== pick);
+  byId("pick").hidden = !pick;
+  if (pick) {
+    const issuer = el("p", "Issued by", "issuer");
+    issuer.append(el("strong", pick.issuer));
+    const what = el("div");
+    what.append(el("strong", pick.name), el("p", "Use this one to sign in to websites."), status(pick, "Issued by " + pick.issuer));
+    byId("pick").replaceChildren(issuer, what);
+  }
+  byId("others").hidden = !others.length;
+  byId("others").open = !pick;
+  byId("others").firstElementChild.textContent = pick ? "Other certificates on your card" : "Certificates on your card";
+  byId("cert-list").replaceChildren(...others.map(cert => {
+    const item = el("li");
+    item.append(el("strong", cert.name), el("p", cert.use), status(cert));
     return item;
   }));
-  // The number of tries is the part to notice.
-  byId("pin").replaceChildren(...model.pin.replace(/(\d)\.$/, "$1").split(/(\d+)/).map((part, i) => i % 2 ? el("b", part) : part));
+  renderPin(model.pin);
   byId("pin").className = model.lowTries && !model.test ? "low" : "";
   byId("sign-in").hidden = model.stop;
+  // When all is ready, the top of the page is already the title of these steps.
+  byId("sign-in").className = model.ready && !model.lastTry && !model.notes.length ? "follows" : "";
 }
 
 function renderHistory(data) {
@@ -164,7 +241,7 @@ function renderHistory(data) {
   byId("history").hidden = !saved;
   if (!saved) return;
   const changed = changes(saved, data);
-  byId("history-text").textContent = "You confirmed a sign-in on " + saved.date + ". " + (changed.length
+  byId("history-text").textContent = "You confirmed a sign-in on " + new Date(saved.date + "T00:00").toLocaleDateString([], { dateStyle: "long" }) + ". " + (changed.length
     ? "If sign-in fails now, look at these changes first:"
     : "Nothing that CAC Helper can compare has changed since then.");
   byId("change-list").replaceChildren(...changed.map(c => el("li", c.name + ": " + c.before + " → " + c.now)));
@@ -231,6 +308,20 @@ function summary(title, hint) {
   byId("hint").textContent = hint;
 }
 
+// The path is live when nothing stops the user before the next step.
+function draw() {
+  const problem = lastReport?.checks.some(check => ["warn", "fail"].includes(check.result[0]));
+  drawBoard(!!lastReport && byId("app").dataset.card === "in" && !problem && !lastReport.lastTry);
+}
+
+// New results replace these controls, so find the same one again to keep the keyboard focus.
+const controls = () => [...document.querySelectorAll("#checks button, #detail :is(button, input, summary)")]
+  .map(node => [node, (node.closest("#detail") ? byId("detail-heading").textContent : "") + (node.ariaLabel ?? node.firstChild.textContent)]);
+
+const stamp = () => {
+  byId("checked").textContent = "Checked " + new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+};
+
 let lastReport;
 let lastScan;
 let lastScanTime = 0;
@@ -240,12 +331,19 @@ let version = "";
 function render(data, result = null) {
   const model = guide(data, result);
   summary(model.next, model.hint);
-  byId("checks").replaceChildren(...model.checks.map(check =>
-    renderCheck(check, (check === model.first && !model.ready) || check.help, model.windows, model.hint)
-  ));
-  byId("app").dataset.card = NO_CARD[data.reader.outcome] ?? "in";
-  drawBoard();
-  if (!result) byId("checked").textContent = "Checked " + new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const app = byId("app");
+  const chip = byId("checks");
+  const automatic = !app.classList.contains("checking");
+  const open = chip.querySelector("[aria-expanded=true]")?.firstChild.textContent;
+  const held = controls().findIndex(([node]) => node === document.activeElement);
+  const heldName = controls()[held]?.[1];
+  // The gold doesn’t flow in again when the card never left.
+  chip.className = automatic && app.dataset.card === "in" ? "still" : "";
+  app.dataset.card = NO_CARD[data.reader.outcome] ?? "in";
+  chip.replaceChildren(...model.checks.map(renderPad));
+  renderPrinted(model.printed);
+  byId("card-office").hidden = !model.lastTry;
+  if (!result) stamp();
   byId("key-test").hidden = !model.windows;
   byId("test-btn").hidden = !model.canTest;
   const hint = byId("test-hint");
@@ -262,7 +360,7 @@ function render(data, result = null) {
     const [state, title, detail] = model.test;
     status.className = state;
     status.append(el("strong", title), el("p", detail));
-    if (["PinRejected", "PinBlocked"].includes(result)) status.append(pageButton("Find an ID card office ↗", "IdCardOffice"));
+    if (["PinRejected", "PinBlocked"].includes(result)) status.append(pageButton("Find an ID card office", "IdCardOffice"));
   }
   optional(data);
   renderNotes(model.notes);
@@ -273,6 +371,26 @@ function render(data, result = null) {
   if (data.reader.outcome === "PivCard") cardReader = data.reader;
   byId("support").hidden = false;
   updateReport();
+  // The path lights up after the lines from the chip.
+  byId("rail").className = "fresh";
+  // Forget ticks for steps that no check needs now.
+  const steps = model.checks.flatMap(check => check.steps ?? []);
+  for (const text of finished) if (!steps.includes(text)) finished.delete(text);
+  // An automatic check must not close the steps that the user is following.
+  // If there are none, open the first check that has more to say than the top of the page.
+  const kept = automatic && model.checks.find(check => check.label === open && check.result[0] !== "pass");
+  openCheck(kept || model.checks.find(check => check.steps?.length || check.tools || check.help || check.office || check.readerHelp));
+  if (heldName) {
+    const now = controls();
+    (now[held]?.[1] === heldName ? now[held] : now.find(([, name]) => name === heldName))?.[0].focus({ preventScroll: true });
+  }
+}
+
+// Marks the first steps of the sign-in as done.
+function reach(count) {
+  [...byId("sign-in").querySelectorAll(".node")].forEach((node, i) => node.classList.toggle("done", i < count));
+  byId("rail").className = "";
+  draw();
 }
 
 // Keeps the selected answer visible on its button.
@@ -280,6 +398,9 @@ function setSignIn(value) {
   signIn = value;
   byId("success").setAttribute("aria-pressed", value === "worked");
   byId("failure").setAttribute("aria-pressed", value === "failed");
+  byId("outcome").classList.toggle("failed", value === "failed");
+  // After a failure, only the first step is known to be done.
+  reach(value === "worked" ? 4 : value === "failed" ? 1 : 0);
 }
 
 function clearSignIn() {
@@ -292,17 +413,35 @@ function clearSignIn() {
   byId("feedback").replaceChildren();
 }
 
+// Contacts without results, for the first check and for a check that failed.
+function emptyChip() {
+  const names = navigator.userAgent.includes("Mac") ? CHECKS.slice(0, 3) : CHECKS;
+  byId("checks").replaceChildren(...names.map(name => {
+    const pad = el("span", null, "pad");
+    pad.append(el("span", name, "label"));
+    return pad;
+  }));
+}
+
 function clearResults() {
-  for (const id of ["sign-in", "extra", "key-test", "notes", "history", "support"]) byId(id).hidden = true;
-  for (const id of ["checks", "checked", "link-error", "test-result"]) byId(id).replaceChildren();
+  for (const id of ["detail", "sign-in", "extra", "key-test", "notes", "history", "support", "card-office"]) byId(id).hidden = true;
+  for (const id of ["checked", "link-error", "test-result", "printed"]) byId(id).replaceChildren();
+  emptyChip();
   byId("test-result").className = "";
+}
+
+// "Check again" stays enabled during a check, because a disabled button loses the keyboard focus.
+let busy = false;
+function setBusy(value) {
+  busy = value;
+  byId("refresh").setAttribute("aria-disabled", value);
 }
 
 async function testAuthentication() {
   const button = byId("test-btn");
-  if (!lastReport?.canTest || button.disabled || byId("refresh").disabled) return;
+  if (!lastReport?.canTest || busy) return;
+  setBusy(true);
   button.disabled = true;
-  byId("refresh").disabled = true;
   byId("sign-in").inert = true;
   clearSignIn();
   const status = byId("test-result");
@@ -315,38 +454,53 @@ async function testAuthentication() {
     result = "Unavailable";
   } finally {
     button.disabled = false;
-    byId("refresh").disabled = false;
+    setBusy(false);
     byId("sign-in").inert = false;
   }
   render(lastScan, result);
 }
 
-// An automatic check keeps the last results on screen until new ones arrive.
+// Everything in a scan except the reader events.
+const findings = data => JSON.stringify({ ...data, presence: null });
+
+// An automatic check changes the page only when it finds something new.
 async function refresh(automatic = false) {
+  if (busy) return;
+  setBusy(true);
   const button = byId("refresh");
-  if (button.disabled) return;
-  button.disabled = true;
+  const answer = signIn;
   button.textContent = "Checking…";
   if (!automatic) {
     byId("app").classList.add("checking");
-    byId("checked").textContent = "";
-    byId("link-error").textContent = "";
+    for (const id of ["checked", "link-error", "printed"]) byId(id).replaceChildren();
+    byId("card-office").hidden = true;
     summary("Checking your setup…", "No PIN needed.");
+    // These buttons need results, and the last results stay on screen during a check.
+    byId("sign-in").inert = true;
+    clearSignIn();
+    lastReport = null;
+    lastScan = null;
   }
-  // These buttons need results, and the last results stay on screen during a check.
-  byId("sign-in").inert = true;
-  clearSignIn();
-  lastReport = null;
-  lastScan = null;
   try {
-    render(await invoke("check_all"));
+    const data = await invoke("check_all");
+    if (automatic && findings(data) === findings(lastScan)) {
+      lastScan = data;
+      stamp();
+    } else if (!automatic || signIn === answer) {
+      // If the user answered during an automatic check, the next poll decides.
+      clearSignIn();
+      render(data);
+    }
   } catch {
+    clearSignIn();
+    lastReport = null;
+    lastScan = null;
     clearResults();
     byId("app").dataset.card = "unplugged";
-    drawBoard();
+    draw();
     summary("Couldn’t finish the checks", "Run CAC Helper as a desktop app. Reconnect the reader and try again.");
   } finally {
-    button.disabled = false;
+    setBusy(false);
     button.textContent = "Check again";
     byId("app").classList.remove("checking");
     byId("sign-in").inert = false;
@@ -356,7 +510,7 @@ async function refresh(automatic = false) {
 
 let retries = 0;
 async function watchReader() {
-  const idle = () => lastScan && !document.hidden && !byId("refresh").disabled;
+  const idle = () => lastScan && !document.hidden && !busy;
   if (idle()) {
     const data = lastScan;
     const now = await invoke("card_presence").catch(() => null);
@@ -390,15 +544,15 @@ byId("forget").addEventListener("click", () => {
   byId("history").hidden = true;
   updateReport();
 });
-byId("milconnect").addEventListener("click", () => openPage("MilConnect"));
-byId("office").addEventListener("click", () => openPage("IdCardOffice"));
+byId("milconnect").addEventListener("click", () => startSignIn("MilConnect"));
+for (const id of ["office", "card-office"]) byId(id).addEventListener("click", () => openPage("IdCardOffice"));
 byId("copy").addEventListener("click", copyReport);
 byId("refresh").addEventListener("click", () => {
   retries = 0;
   refresh();
 });
 byId("test-btn").addEventListener("click", testAuthentication);
-byId("login").addEventListener("click", () => openPage("SignIn"));
+byId("login").addEventListener("click", () => startSignIn("SignIn"));
 byId("help").addEventListener("click", () => openPage("Help"));
 byId("success").addEventListener("click", () => {
   clearSignIn();
@@ -408,11 +562,22 @@ byId("success").addEventListener("click", () => {
   byId("feedback").textContent = save(localStorage, snapshot({ ...lastScan, reader: cardReader ?? lastScan.reader }, today()))
     ? "Saved. If sign-in stops working, CAC Helper can show what changed."
     : "Sign-in confirmed by you for this session.";
-  renderHistory(lastScan);
+  byId("history").hidden = true;
   updateReport();
 });
 byId("failure").addEventListener("click", () => {
   setSignIn("failed");
+  // The user may have entered a wrong PIN in the browser, so the last count and the key test are out of date.
+  if (lastScan) {
+    const { pin, printed } = guide(lastScan, "Unavailable");
+    renderPrinted(printed);
+    renderPin(pin);
+    byId("pin").className = "";
+    if (!byId("test-btn").hidden) {
+      byId("test-btn").hidden = true;
+      byId("test-hint").textContent = "Select Check again before you run this test. A failed sign-in can use PIN tries.";
+    }
+  }
   byId("trouble").hidden = false;
   summary("Sign-in didn’t work", lastReport?.first?.result[2] || "Check the symptoms below, then try again.");
   byId("feedback").replaceChildren();
@@ -420,6 +585,11 @@ byId("failure").addEventListener("click", () => {
 });
 window.__TAURI__?.app.getVersion().then(value => { version = value; }, () => {})
   .then(() => lastScan && updateReport());
-// Opening a check or resizing the window moves the rows.
-new ResizeObserver(drawBoard).observe(byId("app"));
+// Opening a check or resizing the window moves the steps.
+const observer = new ResizeObserver(draw);
+for (const id of ["app", "detail", "sign-in"]) observer.observe(byId(id));
+byId("chip").addEventListener("pointermove", light);
+byId("chip").addEventListener("pointerleave", () => light());
+drawPattern();
+emptyChip();
 refresh().then(watchReader);
