@@ -178,6 +178,10 @@ test("a reader that doesn’t see the card gets steps", () => {
 test("the card list marks the one certificate for websites", () => {
   const model = guide(fixture({ certificates: CARD }));
   assert.deepEqual(model.certificates.map(c => c.pick), [true, false, false, false]);
+  // Never tell the user to choose an expired certificate.
+  const expired = guide(fixture({ certificates: [{ ...CARD[0], days_left: -1 }] }));
+  assert.equal(expired.certificates[0].pick, false);
+  assert.match(expired.tip, /has expired/);
   assert.deepEqual(model.certificates.map(c => c.status), [
     "400 days left · Issued by DOD ID CA-72 · In Windows",
     "400 days left · Issued by DOD EMAIL CA-71 · Not in Windows",
@@ -197,7 +201,9 @@ test("PIN tries are shown, and a low count stops optional PIN prompts", () => {
   assert.equal(normal.canTest, true);
   const last = guide(fixture({ pin_tries: 1 }));
   assert.match(last.pin, /wrong PIN now blocks/);
-  assert.match(last.hint, /1 PIN try left/);
+  assert.equal(last.next, "1 PIN try left");
+  assert.match(last.hint, /blocks your card/);
+  assert.equal(guide(fixture({ pin_tries: 1, authentication: "NoKeyLink" })).lastTry, false);
   assert.equal(last.canTest, false);
   const blocked = guide(fixture({ pin_tries: 0 }));
   assert.equal(blocked.next, "PIN blocked");
@@ -211,8 +217,11 @@ test("PIN tries are shown, and a low count stops optional PIN prompts", () => {
 
 test("a PIN count is not shown after a test that may have changed it", () => {
   const data = fixture({ pin_tries: 3 });
-  for (const result of ["PinRejected", "Verified"]) assert.match(guide(data, result).pin, /^Select Check again/);
-  assert.match(guide(data, "Cancelled").pin, /: 3\.$/);
+  // The user can cancel after a wrong PIN, so a canceled test counts too.
+  for (const result of ["PinRejected", "Verified", "Cancelled"]) {
+    assert.match(guide(data, result).pin, /^Select Check again/);
+    assert.ok(!guide(data, result).printed.some(([name]) => name === "PIN tries left"));
+  }
   assert.ok(report(data, guide(data), { date: "2026-12-22" }).includes("PIN tries left at this check: 3"));
   assert.ok(!report(data, guide(data, "PinRejected"), { date: "2026-12-22" }).includes("tries left at this check"));
 });

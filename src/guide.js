@@ -3,7 +3,7 @@
 const READER = {
   PcscServiceUnavailable: ["wait", "Connect your reader", "The smart card service is idle or unavailable. It may start when a reader connects."],
   NoReaderFound: ["wait", "Connect your reader", "Plug the reader directly into a USB port, insert your CAC and check again."],
-  ReaderReadyNoCard: ["wait", "Insert your CAC", "Seat the card as shown on the reader. Wait 10 seconds, then check again."],
+  ReaderReadyNoCard: ["wait", "Insert your CAC", "Seat the card as shown on the reader. CAC Helper checks again when it sees the card."],
   CardBusy: ["warn", "The card is busy", "Finish any open smart card prompt, close other apps using the card and check again."],
   CardUnreadable: ["warn", "The card didn’t respond", "Reseat the card and try another USB port. Check the chip orientation shown on the reader."],
   CardNotRecognized: ["warn", "Card type unconfirmed", "No supported PIV or CAC application responded. Check which card is inserted and try again."],
@@ -61,7 +61,7 @@ export const CHAINS = {
 };
 
 const PURPOSES = {
-  Authentication: ["PIV Authentication", "Use this one to sign in to websites."],
+  Authentication: ["PIV Authentication", "Signs you in to websites."],
   Signature: ["Digital Signature", "Signs documents and email."],
   Encryption: ["Key Management", "Opens encrypted email. Don’t use it for sign-in."],
   CardOnly: ["Card Authentication", "Identifies the card, for example at a door. Don’t use it for sign-in."],
@@ -86,6 +86,9 @@ const CARD_STEPS = [
   "Connect the reader directly to the PC, not through a hub or monitor.",
   "Try the card in another reader. If it fails there too, contact your ID card office.",
 ];
+
+// The names of the checks. Only Windows has the last one.
+export const CHECKS = ["Reader and card", "PIV authentication", "DoD root certificates", "Middleware readiness"];
 
 const EXPIRY_NOTICE_DAYS = 30;
 
@@ -196,7 +199,7 @@ function cardCertificates(card) {
       : [cert.days_left < 0 ? "Expired" : daysText(cert.days_left) + (cert.days_left ? " left" : ""), "Issued by " + cert.issuer];
     // Windows doesn’t need a copy of the Card Authentication certificate.
     if (found && cert.purpose !== "CardOnly") parts.push(cert.in_windows ? "In Windows" : "Not in Windows");
-    return { name, use, status: parts.join(" · "), pick: found && cert.purpose === "Authentication" };
+    return { name, use, issuer: cert.issuer, status: parts.join(" · "), pick: found && cert.days_left >= 0 && cert.purpose === "Authentication" };
   });
 }
 
@@ -204,6 +207,7 @@ function cardCertificates(card) {
 function pickerTip(card) {
   const found = (card?.certificates ?? []).filter(c => typeof c.days_left === "number");
   const auth = found.find(c => c.purpose === "Authentication");
+  if (auth?.days_left < 0) return "The PIV Authentication certificate on this card has expired, so websites won’t accept it.";
   if (!auth?.issuer?.toLowerCase().startsWith("dod ")) return "";
   const same = found.some(c => c !== auth && c.issuer === auth.issuer);
   return "In the browser’s list, choose the certificate issued by " + auth.issuer + (same
@@ -235,14 +239,14 @@ export function readerTitle(outcome) {
 // InstallRoot’s built-in list is older than DoD Root CA 6, and its update server
 // needs that root. So a PC without it can’t update InstallRoot (ADR-009).
 const ADD_ROOT_6 = [
-  "InstallRoot can’t update itself until this PC trusts DoD Root CA 6, so add that root first. Select Find DISA InstallRoot below. Download “PKI CA Certificate Bundles: PKCS#7 for DoD PKI Only”.",
+  "InstallRoot can’t update itself until this PC trusts DoD Root CA 6, so add that root first. On DISA’s download page, get “PKI CA Certificate Bundles: PKCS#7 for DoD PKI Only”.",
   "Extract the ZIP file. Open the file with DoD_Root_CA_6 in its name, then open the folders in that window until you see the certificates.",
   "Open DoD Root CA 6. Select Install Certificate, keep Current User and select Next.",
   "Select “Place all certificates in the following store”, then Browse. Choose Trusted Root Certification Authorities, then select OK, Next and Finish.",
   "Windows shows a security warning with a thumbprint. Compare it with this one: D37ECF61 C0B4ED88 681EF363 0C4E2FC7 87B37AEF Select Yes only if they match. If they’re different, select No and contact DoD PKI support.",
 ];
 const RUN_INSTALLROOT = [
-  "Select Find DISA InstallRoot below. Download InstallRoot and install it, then open it from the Start menu.",
+  "On DISA’s download page, get InstallRoot. Install it, then open it from the Start menu.",
   "On the Home tab, select Online Update. When it finishes, select Install Certificates.",
   "Select Check again in CAC Helper. If InstallRoot shows a signature or update error, stop and contact DoD PKI support.",
 ];
@@ -268,11 +272,11 @@ function rootCheck(trust, windows, chain) {
       const root6 = trust.roots.find(([name]) => name === "DoD Root CA 6")?.[1];
       steps = [...(["Missing", "IntermediateOnly"].includes(root6) ? ADD_ROOT_6 : []), ...RUN_INSTALLROOT];
     }
-    result = ["warn", "DoD roots incomplete", windows
+    result = ["warn", "DoD certificates are missing", windows
       ? "Add them with DISA’s InstallRoot. Follow the steps in the DoD root certificates check."
       : "Follow DISA’s macOS guidance for the DoD PKI bundle. Check the System keychain and its trust settings."];
   } else if (!windows) {
-    result = ["wait", "Roots present in Keychain", "Confirm trust settings in Keychain Access. This check only verifies presence."];
+    result = ["wait", "Found, but confirm the trust", "Confirm trust settings in Keychain Access. This check only verifies presence."];
   } else if (["RootNotTrusted", "Unknown"].includes(chain)) {
     result = ["warn", "Your certificate chain isn’t confirmed", "The three DoD roots are present, but Windows couldn’t confirm the chain from your CAC certificate to a trusted root. Ask your support desk to review the DoD certificates on this PC."];
   } else {
@@ -287,7 +291,7 @@ function rootCheck(trust, windows, chain) {
 
 const TEST_RESULTS = {
   Verified: ["pass", "Authentication key verified", "You don’t need additional middleware for standard CAC sign-in on this PC. Windows used your CAC to sign the test, and the signature matched your authentication certificate."],
-  Cancelled: ["wait", "Test canceled", "No result was recorded. You can still try a browser sign-in."],
+  Cancelled: ["wait", "Test canceled", "No result was recorded. You can still try a browser sign-in. To run the test again, select Check again first."],
   Busy: ["wait", "Another check is running", "Wait for that check to finish, then select Check again."],
   CheckAgain: ["wait", "Recheck the card", "The previous match could not be confirmed. Leave one PIV card inserted and select Check again."],
   PinRejected: ["fail", "PIN rejected", "Stop here to avoid locking your CAC. Contact your ID card office if you’re unsure of your PIN. Select Check again to see how many tries are left."],
@@ -319,12 +323,21 @@ function readiness(outcome, auth, test) {
 const expired = card => card?.days_left < 0;
 
 // A PIN attempt after the scan changes the count, so say when it was read.
+// This includes a canceled test, because the user can cancel after a wrong PIN.
 function pinText(tries, testResult) {
   if (tries === undefined) return "";
-  if (testResult && testResult !== "Cancelled") return "Select Check again to update the PIN tries left.";
+  if (testResult) return "Select Check again to update the PIN tries left.";
   if (tries === null) return "PIN tries left: the card didn’t report a count.";
   if (tries === 0) return "PIN tries left: 0. The PIN is blocked.";
   return "PIN tries left at this check: " + tries + "." + (tries === 1 ? " A wrong PIN now blocks the card." : "");
+}
+
+// The facts that the app prints on the drawn card.
+function printedFacts(card, testResult) {
+  const facts = [];
+  if (typeof card?.days_left === "number") facts.push(["Certificate time left", daysText(card.days_left)]);
+  if (typeof card?.pin_tries === "number" && !testResult) facts.push(["PIN tries left", String(card.pin_tries)]);
+  return facts;
 }
 
 export function selectedCard(readers) {
@@ -352,7 +365,7 @@ export function guide(data, testResult = null) {
   // A wrong PIN here would block the card, so don’t offer an optional test.
   const lowTries = typeof selected?.pin_tries === "number" && selected.pin_tries <= 1;
   const canTest = windows && outcome === "PivCard" && selected?.authentication === "Matched"
-    && !lowTries && !multiple && (!test || testResult === "Cancelled");
+    && !lowTries && !multiple && !test;
   const roots = rootCheck(data.trust, windows, selected?.chain);
   const authDetails = selected ? [[selected.name, "Selected reader"]] : [];
   if (typeof selected?.days_left === "number") {
@@ -362,18 +375,18 @@ export function guide(data, testResult = null) {
     .filter(([key]) => services[key])
     .map(([key, label]) => [label, SERVICE_STATES[services[key]] || SERVICE_STATES.Unknown]);
   const checks = [
-    { label: "Reader and card", result: testResult === "CheckAgain" ? test : layer === "reader" ? problem : devices,
+    { label: CHECKS[0], result: testResult === "CheckAgain" ? test : layer === "reader" ? problem : devices,
       details: testResult === "CheckAgain" ? [] : [...readers.map(r => [r.name, readerTitle(r.outcome)]), ...serviceDetails],
       steps: testResult === "CheckAgain" || layer === "reader" ? [] : readerSteps(data),
       readerHelp: windows && ["PcscServiceUnavailable", "NoReaderFound", "CheckFailed"].includes(outcome) },
-    { label: "PIV authentication", result: auth, details: testResult !== "CheckAgain" ? authDetails : [],
+    { label: CHECKS[1], result: auth, details: testResult !== "CheckAgain" ? authDetails : [],
       path: testResult !== "CheckAgain" ? issuerPath(selected) : [],
       office: expired(selected) || selected?.pin_tries === 0 || selected?.authentication === "CertificateAbsent" },
-    { label: "DoD root certificates", ...roots },
+    { label: CHECKS[2], ...roots },
   ];
   if (windows) {
     checks.push({
-      label: "Middleware readiness",
+      label: CHECKS[3],
       result: readiness(outcome, selected?.authentication, test),
       details: data.middleware.map(name => [name, "File found, not loaded"]),
     });
@@ -381,16 +394,18 @@ export function guide(data, testResult = null) {
   const first = checks.find(c => c.result[0] !== "pass");
   const ready = !first && windows;
   const stop = ["PinRejected", "PinBlocked", "VerificationFailed"].includes(testResult);
-  const next = stop ? test[1] : ready ? "Try signing in" : first?.result[1] || "Confirm in your browser";
+  // The last PIN try is more important than good results.
+  const lastTry = selected?.pin_tries === 1 && !test && !checks.some(c => ["warn", "fail"].includes(c.result[0]));
+  const next = stop ? test[1] : lastTry ? "1 PIN try left" : ready ? "Try signing in" : first?.result[1] || "Confirm in your browser";
   let hint = stop ? test[2] : ready ? "Your setup checks passed. Sign in to a CAC-enabled site to confirm access." : first?.result[2];
-  if (ready && lowTries && !test) hint = "Your card has 1 PIN try left. If you aren’t sure of your PIN, don’t sign in. Contact your ID card office.";
+  if (lastTry) hint = "A wrong PIN blocks your card. If you aren’t sure of your PIN, don’t sign in. Contact your ID card office.";
   if (["PcscServiceUnavailable", "NoReaderFound"].includes(outcome) && layer !== "reader") {
     hint = "Plug in the reader and insert your CAC. CAC Helper checks again when it sees a change.";
   }
   const notes = testResult === "CheckAgain" ? [] : notesFor(data, selected);
   const certificates = testResult === "CheckAgain" ? [] : cardCertificates(selected);
-  // Only the Windows build asks the card for its PIN count.
-  const pin = windows ? pinText(selected?.pin_tries, testResult) : "";
+  const pin = pinText(selected?.pin_tries, testResult);
   const tip = certificates.length ? pickerTip(selected) : "";
-  return { checks, notes, certificates, tip, pin, lowTries, ready, first, next, hint, windows, canTest, test, multiple, stop };
+  const printed = testResult === "CheckAgain" ? [] : printedFacts(selected, testResult);
+  return { checks, notes, certificates, tip, pin, printed, lowTries, lastTry, ready, first, next, hint, windows, canTest, test, multiple, stop };
 }
