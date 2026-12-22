@@ -1,0 +1,60 @@
+# Opens the app on a throwaway GitHub Mac and saves pictures of its windows.
+# There is no reader or card on that Mac, so the second build uses sample data.
+name: macOS UI pictures
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [test/macos-ui]
+
+permissions:
+  contents: read
+
+jobs:
+  pictures:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Build the real app and its disk image
+        run: |
+          mkdir -p out
+          sw_vers
+          npx --yes @tauri-apps/cli@2.13.1 build --bundles app,dmg -- --locked
+          ls -l src-tauri/target/release/bundle/*
+          cp -R src-tauri/target/release/bundle/macos/cac-helper.app /tmp/
+      - name: Build the sample data app
+        run: |
+          cp -R src sample
+          cp .github/macos-ui/mock.js sample/
+          sed -i '' 's|<head>|<head><script src="mock.js"></script>|' sample/index.html
+          npx --yes @tauri-apps/cli@2.13.1 build --bundles app --config .github/macos-ui/sample.json -- --locked
+          ls src-tauri/target/release/bundle/macos
+      - name: Take pictures in both themes
+        run: |
+          swiftc .github/macos-ui/shots.swift -o /tmp/shots
+          for theme in light dark; do
+            if [ "$theme" = dark ]; then osascript -e 'tell app "System Events" to tell appearance preferences to set dark mode to true'; fi
+            open /tmp/cac-helper.app
+            sleep 10
+            /tmp/shots cac-helper "out/real-$theme" || true
+            if pkill -x cac-helper; then echo "real app was running"; else echo "REAL APP NOT RUNNING"; fi
+            open src-tauri/target/release/bundle/macos/cac-helper-sample.app
+            sleep 10
+            screencapture -x "out/screen-$theme.png"
+            /tmp/shots cac-helper-sample "out/sample-$theme" || true
+            pkill -f cac-helper-sample || true
+            sleep 2
+          done
+          ls -l out ~/Library/Logs/DiagnosticReports 2>/dev/null
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-ui
+          path: |
+            out/
+            src-tauri/target/release/bundle/dmg/*.dmg

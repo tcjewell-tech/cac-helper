@@ -1,0 +1,16 @@
+{
+  "productName": "cac-helper-sample",
+  "identifier": "io.github.tcjewelltech.cachelper.sample",
+  "build": { "frontendDist": "../sample" },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      { "label": "ready", "title": "ready", "url": "index.html?s=ready", "x": 0, "y": 30, "width": 660, "height": 780 },
+      { "label": "roots", "title": "roots", "url": "index.html?s=roots", "x": 60, "y": 60, "width": 660, "height": 780 },
+      { "label": "nocard", "title": "nocard", "url": "index.html?s=nocard", "x": 120, "y": 90, "width": 660, "height": 780 },
+      { "label": "failed", "title": "failed", "url": "index.html?s=failed", "x": 180, "y": 120, "width": 660, "height": 780 },
+      { "label": "narrow", "title": "narrow", "url": "index.html?s=ready", "x": 900, "y": 30, "width": 380, "height": 700 },
+      { "label": "narrowroots", "title": "narrowroots", "url": "index.html?s=roots", "x": 960, "y": 60, "width": 380, "height": 700 }
+    ]
+  }
+}
