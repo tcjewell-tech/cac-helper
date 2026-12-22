@@ -19,12 +19,13 @@ const AUTH = {
   NotCurrent: ["warn", "Check certificate dates", "The certificate is outside its validity dates. Check your system clock, then contact your ID card office if needed."],
   NotInWindows: ["warn", "Waiting for Windows", "The card’s authentication certificate hasn’t appeared in Windows. Wait 10 seconds and check again. If it stays missing, check the Certificate Propagation service and reader driver."],
   CertificateUnreadable: ["warn", "Certificate read incomplete", "The PIV application responded, but its authentication certificate couldn’t be read. Reinsert the card, then try the browser if this persists."],
+  CertificateAbsent: ["fail", "No PIV Authentication certificate", "This card has no certificate for website sign-in. Contact your ID card office."],
   StoreUnavailable: ["warn", "Windows check unavailable", "The Personal certificate store couldn’t be read. Try again or check with your support desk."],
   ManualCheck: ["wait", "Confirm in your browser", "Check for a PIV Authentication certificate in your browser’s sign-in prompt."],
   Waiting: ["wait", "Waiting for a PIV card", "This check starts when the reader detects a PIV card."],
 };
 
-const LOCATIONS = {
+export const LOCATIONS = {
   Account: "Your account",
   Machine: "This PC",
   Blocked: "Explicitly blocked",
@@ -35,20 +36,213 @@ const LOCATIONS = {
   Unknown: "Check unavailable",
 };
 
+export const SERVICE_LABELS = {
+  smart_card: "Smart Card",
+  propagation: "Certificate Propagation",
+  device_enumeration: "Smart Card Device Enumeration Service",
+};
+
+export const SERVICE_STATES = {
+  Running: "Running",
+  Idle: "Ready, starts when needed",
+  Disabled: "Disabled",
+  Missing: "Not installed",
+  Unknown: "Check unavailable",
+};
+
+export const CHAINS = {
+  Complete: "Complete, ends at a DoD root",
+  IssuerMissing: "Issuing certificate not on this PC",
+  RootNotTrusted: "Root not trusted on this PC",
+  OtherRoot: "Ends at a different root",
+  NotCurrent: "A certificate is outside its dates",
+  Blocked: "Explicitly blocked",
+  Unknown: "Check unavailable",
+};
+
+const PURPOSES = {
+  Authentication: ["PIV Authentication", "Use this one to sign in to websites."],
+  Signature: ["Digital Signature", "Signs documents and email."],
+  Encryption: ["Key Management", "Opens encrypted email. Don’t use it for sign-in."],
+  CardOnly: ["Card Authentication", "Identifies the card, for example at a door. Don’t use it for sign-in."],
+};
+
+// Microsoft’s Device Manager error messages. 0 means no problem.
+const DRIVER_PROBLEMS = {
+  10: "Windows couldn’t start the reader. In Device Manager, right-click the reader and select Update driver.",
+  14: "Restart this PC to finish the reader setup.",
+  22: "The reader is turned off. In Device Manager, right-click the reader and select Enable device.",
+  28: "No driver is installed for the reader. Run Windows Update, or get the driver from the reader maker’s website.",
+  31: "Windows couldn’t load the reader driver. In Device Manager, right-click the reader and select Update driver.",
+  39: "The reader driver is damaged or missing. Install it again from Windows Update or the reader maker’s website.",
+  43: "The reader reported a failure. Unplug it, wait a few seconds and use a different USB port.",
+  52: "Windows blocked the reader driver because its signature isn’t valid. Get a signed driver from the reader maker’s website.",
+};
+
+const CARD_STEPS = [
+  "Check the direction. The gold chip goes into the reader first. Some readers need the chip to face down.",
+  "Push the card in until it stops, then wait 10 seconds.",
+  "Wipe the gold chip with a soft, dry cloth.",
+  "Connect the reader directly to the PC, not through a hub or monitor.",
+  "Try the card in another reader. If it fails there too, contact your ID card office.",
+];
+
+const EXPIRY_NOTICE_DAYS = 30;
+
+const enableService = label => "Open the Services app, double-click " + label + ", set Startup type to Manual and select Apply. Then reconnect the reader. On a managed PC, ask your support desk.";
+
+function daysText(days) {
+  if (days < 0) return "Expired";
+  if (days === 0) return "Expires in less than a day";
+  return days + (days === 1 ? " day" : " days");
+}
+
+export function firefoxMajor(firefox) {
+  return parseInt(firefox.version, 10) || null;
+}
+
+// Firefox reads OS client certificates by default since version 90, and OS
+// roots since 120. See ADR-001 and VER-016.
+export function firefoxLines(data) {
+  const f = data.firefox;
+  const policy = f.policy ?? {};
+  const major = firefoxMajor(f);
+  const lines = [];
+  if (major) {
+    lines.push("Firefox " + f.version + (f.esr ? " ESR" : "") + " is installed.");
+    if (major < 90 && policy.client_certs !== true) lines.push("This version doesn’t use certificates from the operating system by default. Update Firefox, or use a different browser for CAC sites.");
+    else if (major < 120 && policy.import_roots !== true) lines.push("This version doesn’t trust DoD roots from the operating system by default. Update Firefox, or use a different browser for CAC sites.");
+  } else {
+    lines.push("Firefox wasn’t found in the usual place.");
+  }
+  if (policy.client_certs === false) lines.push("A policy turns off OS client certificates in Firefox.");
+  if (policy.import_roots === false) lines.push("A policy turns off OS root import in Firefox.");
+  if (policy.client_certs === true || policy.import_roots === true) lines.push("A policy turns on OS certificate support in Firefox.");
+  if (f.profiles) {
+    lines.push("Firefox profiles checked for saved preferences: " + f.profiles + ".");
+    if (f.client_certs_disabled) lines.push("A profile has disabled OS client certificates (security.osclientcerts.autoload).");
+    if (f.roots_disabled) lines.push("A profile has disabled OS root import (security.enterprise_roots.enabled).");
+    if (f.extra_module) lines.push("A profile lists an extra security module. Check for duplicates if you get repeated prompts.");
+    if (!f.client_certs_disabled && !f.roots_disabled) lines.push("No explicit opt-out found for OS certificates in the preferences checked.");
+  } else {
+    lines.push("No readable local Firefox preferences found.");
+  }
+  if (f.skipped) lines.push("Profiles skipped: " + f.skipped + ".");
+  if (data.platform !== "windows") lines.push("Managed configuration profiles aren’t checked.");
+  return lines;
+}
+
+// Facts that don’t block sign-in, so they never change the result of a check.
+function notesFor(data, selected) {
+  const notes = [];
+  const days = selected?.days_left;
+  if (days >= 0 && days <= EXPIRY_NOTICE_DAYS) {
+    notes.push(["Your CAC certificate expires soon", "Time left: " + daysText(days).toLowerCase() + ". Contact your ID card office about a replacement."]);
+  }
+  if (selected?.chain === "IssuerMissing") {
+    const missing = selected.issuers?.at(-1);
+    notes.push([missing?.toLowerCase().startsWith("dod ") ? missing + " isn’t on this PC" : "An issuing certificate isn’t on this PC", "It’s part of your certificate chain. Windows can often download it during sign-in. If sign-in fails, DISA’s InstallRoot can add the DoD intermediate certificates."]);
+  }
+  if (selected?.chain === "OtherRoot") {
+    notes.push(["Your certificate chain ends at a different root", "A cross-certificate can cause this. If a site rejects your CAC, ask your support desk to review the DoD certificates on this PC."]);
+  }
+  if (selected?.chain === "NotCurrent" && days >= 0) {
+    notes.push(["A certificate in the issuer chain is outside its dates", "Check the date and time on this PC. If they’re correct, ask your support desk about the DoD intermediate certificates."]);
+  }
+  const expired = data.expired_certificates;
+  if (expired && selected?.authentication !== "NotCurrent") {
+    notes.push([expired === 1 ? "1 expired DoD certificate is still on this PC" : expired + " expired DoD certificates are still on this PC",
+      "They can appear in the sign-in list. Choose a certificate with a current date. Ask your support desk before you delete any, because an old encryption certificate may be needed to read old email."]);
+  }
+  if (data.system?.default_browser === "Firefox") {
+    notes.push(["Links open in Firefox", "Firefox is your default browser. Open Firefox details below to see if it can use Windows certificates."]);
+  }
+  return notes;
+}
+
+// A driver problem hides a connected reader from the smart card service.
+function deviceProblem(codes, outcome) {
+  if (!codes?.length || !["PcscServiceUnavailable", "NoReaderFound"].includes(outcome)) return null;
+  if (codes.includes(0)) {
+    return ["warn", "The reader is connected but not ready", "Windows sees the reader on USB, but the Smart Card service doesn’t. Unplug the reader, wait a few seconds and plug it in again. If this continues, restart the PC."];
+  }
+  return ["warn", "The reader has a driver problem", (DRIVER_PROBLEMS[codes[0]] || "In Device Manager, open the reader and read its Device status.") + " Device Manager calls this Code " + codes[0] + "."];
+}
+
+function readerSteps(data) {
+  const { outcome, readers } = data.reader;
+  if (["PcscServiceUnavailable", "NoReaderFound"].includes(outcome) && data.usb_readers?.length === 0) {
+    return ["Windows doesn’t see a smart card reader on USB. Try a different port, then a different cable if the reader has one.",
+      "Connect the reader directly to the PC, not through a hub or monitor.",
+      "Try the reader on another PC. If it isn’t found there, the reader may be faulty."];
+  }
+  if (!["ReaderReadyNoCard", "CardUnreadable", "CardNotRecognized"].includes(outcome)) return [];
+  return readers.length > 1
+    ? ["This PC has " + readers.length + " readers. Check that the card is in the one that you want to use.", ...CARD_STEPS]
+    : CARD_STEPS;
+}
+
+function issuerPath(card) {
+  if (!card?.issuers?.length) return [];
+  const end = { Complete: "trusted DoD root", IssuerMissing: "not on this PC", RootNotTrusted: "not trusted on this PC", OtherRoot: "trusted, but not an expected DoD root" }[card.chain];
+  return ["Your certificate", ...card.issuers.map((name, i) => i === card.issuers.length - 1 && end ? name + " (" + end + ")" : name)];
+}
+
+function cardCertificates(card) {
+  return (card?.certificates ?? []).map(cert => {
+    const [name, use] = PURPOSES[cert.purpose] || [cert.purpose, ""];
+    const found = typeof cert.days_left === "number";
+    const parts = !found ? [cert.absent ? "Not on this card" : "Couldn’t be read"]
+      : [cert.days_left < 0 ? "Expired" : daysText(cert.days_left) + (cert.days_left ? " left" : ""), "Issued by " + cert.issuer];
+    // Windows doesn’t need a copy of the Card Authentication certificate.
+    if (found && cert.purpose !== "CardOnly") parts.push(cert.in_windows ? "In Windows" : "Not in Windows");
+    return { name, use, status: parts.join(" · "), pick: found && cert.purpose === "Authentication" };
+  });
+}
+
+// Browsers list the issuer, so say how to find the right row.
+function pickerTip(card) {
+  const found = (card?.certificates ?? []).filter(c => typeof c.days_left === "number");
+  const auth = found.find(c => c.purpose === "Authentication");
+  if (!auth?.issuer?.toLowerCase().startsWith("dod ")) return "";
+  const same = found.some(c => c !== auth && c.issuer === auth.issuer);
+  return "In the browser’s list, choose the certificate issued by " + auth.issuer + (same
+    ? ". More than one certificate has that issuer. Open the certificate details and choose the one that lists Smart Card Logon."
+    : ".");
+}
+
+// Replaces a general message when Windows shows the exact cause.
+function serviceProblem(services, outcome, auth) {
+  if (outcome === "PcscServiceUnavailable") {
+    if (services.smart_card === "Disabled") return ["reader", ["warn", "Smart Card service is disabled", enableService(SERVICE_LABELS.smart_card)]];
+    if (services.smart_card === "Missing") return ["reader", ["warn", "Smart Card service is missing", "Windows can’t use a reader without this service. Ask your support desk for help."]];
+  }
+  if (auth === "NotInWindows") {
+    if (services.propagation_policy_off) return ["auth", ["warn", "A policy blocks card certificates", "Certificate propagation is turned off by policy, so Windows doesn’t copy certificates from the card. Ask your support desk."]];
+    if (services.propagation === "Disabled") return ["auth", ["warn", "Certificate Propagation is disabled", enableService(SERVICE_LABELS.propagation)]];
+  }
+  return [];
+}
+
+export function authTitle(status) {
+  return (AUTH[status] || AUTH.CertificateUnreadable)[1];
+}
+
 export function readerTitle(outcome) {
   return (READER[outcome] || READER.CheckFailed)[1];
 }
 
-function rootCheck(trust, windows) {
+function rootCheck(trust, windows, chain) {
   const locations = trust.roots.map(([, location]) => location);
   const details = trust.roots.map(([name, location]) => [name, LOCATIONS[location] || LOCATIONS.Unknown]);
   const supported = windows ? ["Account", "Machine"] : ["SystemKeychain"];
   const count = locations.filter(loc => supported.includes(loc)).length;
   let tools = false;
   let result;
-  if (locations.includes("Blocked") || trust.misplaced) {
+  if (locations.includes("Blocked") || chain === "Blocked" || trust.misplaced) {
     result = ["warn", "Review the trust store", locations.includes("Blocked")
       ? "Windows explicitly blocks a required root. Contact your support desk before changing trust."
+      : chain === "Blocked" ? "Windows explicitly blocks a certificate in your CAC’s issuer chain. Contact your support desk before changing trust."
       : "A possible interoperability cross-certificate is in Trusted Root. Ask your support desk to review it."];
   } else if (locations.length !== 3 || locations.some(loc => !Object.hasOwn(LOCATIONS, loc) || loc === "Unknown")) {
     result = ["warn", "Root check unavailable", "The certificate stores couldn’t be read. Check again before installing anything."];
@@ -59,6 +253,8 @@ function rootCheck(trust, windows) {
       : "Follow DISA’s macOS guidance for the DoD PKI bundle. Check the System keychain and its trust settings."];
   } else if (!windows) {
     result = ["wait", "Roots present in Keychain", "Confirm trust settings in Keychain Access. This check only verifies presence."];
+  } else if (["RootNotTrusted", "Unknown"].includes(chain)) {
+    result = ["warn", "Your certificate chain isn’t confirmed", "The three DoD roots are present, but Windows couldn’t confirm the chain from your CAC certificate to a trusted root. Ask your support desk to review the DoD certificates on this PC."];
   } else {
     result = ["pass", "All three DoD roots found", "The fingerprints and validity dates match. Each website still needs a valid certificate chain."];
   }
@@ -74,7 +270,7 @@ const TEST_RESULTS = {
   Cancelled: ["wait", "Test canceled", "No result was recorded. You can still try a browser sign-in."],
   Busy: ["wait", "Another check is running", "Wait for that check to finish, then select Check again."],
   CheckAgain: ["wait", "Recheck the card", "The previous match could not be confirmed. Leave one PIV card inserted and select Check again."],
-  PinRejected: ["fail", "PIN rejected", "Stop here to avoid locking your CAC. Contact your ID card office if you’re unsure of your PIN."],
+  PinRejected: ["fail", "PIN rejected", "Stop here to avoid locking your CAC. Contact your ID card office if you’re unsure of your PIN. Select Check again to see how many tries are left."],
   PinBlocked: ["fail", "PIN blocked", "Contact your ID card office to unlock the CAC. Installing middleware won’t clear a blocked PIN."],
   ProviderFailed: ["warn", "Windows couldn’t use the key", "Close other smart card prompts. If Windows rejected your PIN, stop. Otherwise, ask your support desk to check the provider and driver."],
   VerificationFailed: ["fail", "Signature verification failed", "The signature did not verify against the selected card. Stop and contact your support desk."],
@@ -100,25 +296,59 @@ function readiness(outcome, auth, test) {
   return ["wait", "Provider check incomplete", "Resolve the PIV certificate check first."];
 }
 
+const expired = card => card?.days_left < 0;
+
+// A PIN attempt after the scan changes the count, so say when it was read.
+function pinText(tries, testResult) {
+  if (tries === undefined) return "";
+  if (testResult && testResult !== "Cancelled") return "Select Check again to update the PIN tries left.";
+  if (tries === null) return "PIN tries left: the card didn’t report a count.";
+  if (tries === 0) return "PIN tries left: 0. The PIN is blocked.";
+  return "PIN tries left at this check: " + tries + "." + (tries === 1 ? " A wrong PIN now blocks the card." : "");
+}
+
+export function selectedCard(readers) {
+  return readers.find(r => r.authentication === "Matched" && r.outcome === "PivCard")
+    || readers.find(r => r.outcome === "PivCard");
+}
+
 export function guide(data, testResult = null) {
   const windows = data.platform === "windows";
   const { outcome, readers } = data.reader;
   const devices = READER[outcome] || READER.CheckFailed;
-  const selected = readers.find(r => r.authentication === "Matched" && r.outcome === "PivCard")
-    || readers.find(r => r.outcome === "PivCard");
+  const selected = selectedCard(readers);
   const test = testResult ? TEST_RESULTS[testResult] || TEST_RESULTS.Unavailable : null;
+  const services = data.services ?? {};
+  const device = deviceProblem(data.usb_readers, outcome);
+  let [layer, problem] = serviceProblem(services, outcome, outcome === "PivCard" ? selected?.authentication : null);
+  if (!layer && device) [layer, problem] = ["reader", device];
   const auth = testResult === "CheckAgain" ? AUTH.Waiting
+    : expired(selected) ? ["warn", "This CAC certificate has expired", "Contact your ID card office. First check that the date on this PC is correct."]
+    : selected?.pin_tries === 0 ? TEST_RESULTS.PinBlocked
+    : layer === "auth" ? problem
     : outcome === "PivCard" ? AUTH[selected?.authentication] || AUTH.CertificateUnreadable : AUTH.Waiting;
   const multiple = selected?.authentication === "Matched"
     && readers.filter(r => r.outcome === "PivCard").length > 1;
+  // A wrong PIN here would block the card, so don’t offer an optional test.
+  const lowTries = typeof selected?.pin_tries === "number" && selected.pin_tries <= 1;
   const canTest = windows && outcome === "PivCard" && selected?.authentication === "Matched"
-    && !multiple && (!test || testResult === "Cancelled");
-  const roots = rootCheck(data.trust, windows);
+    && !lowTries && !multiple && (!test || testResult === "Cancelled");
+  const roots = rootCheck(data.trust, windows, selected?.chain);
+  const authDetails = selected ? [[selected.name, "Selected reader"]] : [];
+  if (typeof selected?.days_left === "number") {
+    authDetails.push(["Certificate time left", daysText(selected.days_left)], ["Issuer chain", CHAINS[selected.chain] || CHAINS.Unknown]);
+  }
+  const serviceDetails = Object.entries(SERVICE_LABELS)
+    .filter(([key]) => services[key])
+    .map(([key, label]) => [label, SERVICE_STATES[services[key]] || SERVICE_STATES.Unknown]);
   const checks = [
-    { label: "Reader and card", result: testResult === "CheckAgain" ? test : devices,
-      details: testResult === "CheckAgain" ? [] : readers.map(r => [r.name, readerTitle(r.outcome)]),
+    { label: "Reader and card", result: testResult === "CheckAgain" ? test : layer === "reader" ? problem : devices,
+      details: testResult === "CheckAgain" ? [] : [...readers.map(r => [r.name, readerTitle(r.outcome)]), ...serviceDetails],
+      steps: testResult === "CheckAgain" || layer === "reader" ? [] : readerSteps(data),
       readerHelp: windows && ["PcscServiceUnavailable", "NoReaderFound", "CheckFailed"].includes(outcome) },
-    { label: "PIV authentication", result: auth, details: selected && testResult !== "CheckAgain" ? [[selected.name, "Selected reader"]] : [] },
+    { label: "PIV authentication", result: auth, details: testResult !== "CheckAgain" ? authDetails : [],
+      path: testResult !== "CheckAgain" ? issuerPath(selected) : [],
+      office: expired(selected) || selected?.pin_tries === 0 || selected?.authentication === "CertificateAbsent" },
     { label: "DoD root certificates", ...roots },
   ];
   if (windows) {
@@ -133,8 +363,12 @@ export function guide(data, testResult = null) {
   const stop = ["PinRejected", "PinBlocked", "VerificationFailed"].includes(testResult);
   const next = stop ? test[1] : ready ? "Try signing in" : first?.result[1] || "Confirm in your browser";
   let hint = stop ? test[2] : ready ? "Your setup checks passed. Sign in to a CAC-enabled site to confirm access." : first?.result[2];
-  if (["PcscServiceUnavailable", "NoReaderFound"].includes(outcome)) {
-    hint = "Plug in the reader, insert your CAC and wait 10 seconds. Then select Check again.";
+  if (ready && lowTries && !test) hint = "Your card has 1 PIN try left. If you aren’t sure of your PIN, don’t sign in. Contact your ID card office.";
+  if (["PcscServiceUnavailable", "NoReaderFound"].includes(outcome) && layer !== "reader") {
+    hint = "Plug in the reader and insert your CAC. CAC Helper checks again when it sees a change.";
   }
-  return { checks, ready, first, next, hint, windows, canTest, test, multiple, stop };
+  const notes = testResult === "CheckAgain" ? [] : notesFor(data, selected);
+  const certificates = testResult === "CheckAgain" ? [] : cardCertificates(selected);
+  const tip = certificates.length ? pickerTip(selected) : "";
+  return { checks, notes, certificates, tip, pin: pinText(selected?.pin_tries, testResult), lowTries, ready, first, next, hint, windows, canTest, test, multiple, stop };
 }

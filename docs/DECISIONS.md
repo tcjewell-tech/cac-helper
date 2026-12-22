@@ -255,3 +255,23 @@ The Chrome Web Store fee is a small paid account beyond the two the doc allows. 
 - On Windows, the app runs no elevated code for certificates at all. The VER-007 (UAC cancel) and VER-008 (`certutil` + `.p7b`) findings now matter only for the opt-in Firefox policy write (P3.5).
 - A third-party URL (the test page) becomes a runtime dependency, so it needs a health check and a fallback.
 - If P1.5/P1.6 refute OS-native support, Phase 2's middleware guidance grows and the plan is reviewed again before Phase 2.
+
+---
+
+## ADR-008: Show the PIN tries left (2026-12-22)
+
+**Status:** Accepted (owner)
+
+**Context.** Automatic checks sent no VERIFY command at all. Users of other CAC apps value a count of the PIN tries left, because a blocked PIN needs a visit to an ID card office.
+
+**Decision.** The scan sends one VERIFY command **without a data field**. NIST SP 800-73-5, part 2, section 3.2.1 defines it as a status query: the card returns `63 CX` with the tries left, `69 83` when the PIN is blocked or `90 00` when no verification is needed. The Discovery Object (`7E`) selects the PIV PIN (`80`) or the global PIN (`00`).
+
+**Rules.**
+- The command never carries data, and P1 is always `00`. `pin_status_command` builds it and a test checks its exact bytes.
+- It is sent once and directly. The shared `exchange` function can resend a command with a changed length, so it is not used for VERIFY.
+- With one try left, the app turns off the optional key test. After a key test, the old count is hidden until the next check.
+- The scan still never asks for, receives or sends a PIN.
+
+**Checked on hardware (2026-12-22).** One real CAC on Windows reported 3 tries left. The count stayed at 3 through 7 scans and 4 checks in the app window.
+
+**Open.** The count has not been seen to go down after a wrong PIN, and only one card and reader were tested.

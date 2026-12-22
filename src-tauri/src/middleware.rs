@@ -15,12 +15,18 @@ pub fn installed_products() -> Vec<&'static str> {
         let pf86 = env_dir("ProgramFiles(x86)", r"C:\Program Files (x86)");
         let sysroot = env_dir("SystemRoot", r"C:\Windows");
         vec![
-            ("OpenSC", pf.join(r"OpenSC Project\OpenSC\pkcs11\opensc-pkcs11.dll")),
+            (
+                "OpenSC",
+                pf.join(r"OpenSC Project\OpenSC\pkcs11\opensc-pkcs11.dll"),
+            ),
             (
                 "OpenSC (32-bit)",
                 pf86.join(r"OpenSC Project\OpenSC\pkcs11\opensc-pkcs11.dll"),
             ),
-            ("ActivClient", pf.join(r"HID Global\ActivClient\acpkcs211.dll")),
+            (
+                "ActivClient",
+                pf.join(r"HID Global\ActivClient\acpkcs211.dll"),
+            ),
             (
                 "ActivClient (32-bit)",
                 pf86.join(r"HID Global\ActivClient\acpkcs211.dll"),
@@ -30,10 +36,19 @@ pub fn installed_products() -> Vec<&'static str> {
     };
     #[cfg(target_os = "macos")]
     let candidates: Vec<(&'static str, PathBuf)> = vec![
-        ("OpenSC", PathBuf::from("/opt/homebrew/lib/opensc-pkcs11.so")),
+        (
+            "OpenSC",
+            PathBuf::from("/opt/homebrew/lib/opensc-pkcs11.so"),
+        ),
         ("OpenSC", PathBuf::from("/usr/local/lib/opensc-pkcs11.so")),
-        ("OpenSC", PathBuf::from("/Library/OpenSC/lib/opensc-pkcs11.so")),
-        ("PKard", PathBuf::from("/Library/Frameworks/PKard.framework/PKard")),
+        (
+            "OpenSC",
+            PathBuf::from("/Library/OpenSC/lib/opensc-pkcs11.so"),
+        ),
+        (
+            "PKard",
+            PathBuf::from("/Library/Frameworks/PKard.framework/PKard"),
+        ),
     ];
     #[cfg(not(any(windows, target_os = "macos")))]
     let candidates: Vec<(&'static str, PathBuf)> = Vec::new();

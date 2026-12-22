@@ -2,9 +2,14 @@
 //! The separate, user-confirmed key test borrows a matching context in visit.
 use crate::reader::Authentication;
 use sha2::{Digest, Sha256};
-use std::{ptr, slice};
+use std::{
+    ptr, slice,
+    time::{SystemTime, UNIX_EPOCH},
+};
 use windows_sys::Win32::{
-    Foundation::{GetLastError, CRYPT_E_NOT_FOUND, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES},
+    Foundation::{
+        GetLastError, CRYPT_E_NOT_FOUND, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES, FILETIME,
+    },
     Security::Cryptography::*,
 };
 
@@ -60,7 +65,9 @@ fn auth_rank(auth: Authentication) -> u8 {
         Authentication::NoKeyLink => 3,
         Authentication::NotCurrent => 2,
         Authentication::StoreUnavailable => 1,
-        Authentication::NotInWindows | Authentication::CertificateUnreadable => 0,
+        Authentication::NotInWindows
+        | Authentication::CertificateUnreadable
+        | Authentication::CertificateAbsent => 0,
     }
 }
 
@@ -85,6 +92,173 @@ pub fn authentication(der: &[u8]) -> Authentication {
     } else {
         result
     }
+}
+
+// Expiry and issuer chain of the certificate on the card. No personal names,
+// serial numbers or other card identifiers leave this module.
+#[derive(serde::Serialize)]
+pub struct CertificateHealth {
+    days_left: i64,
+    chain: Chain,
+    // Authorities above the card certificate. With IssuerMissing, the last
+    // one is the certificate that this PC doesn't have.
+    issuers: Vec<String>,
+}
+
+// What a person needs to tell the certificates on one card apart.
+#[derive(serde::Serialize)]
+pub struct Summary {
+    days_left: i64,
+    issuer: String,
+    in_windows: bool,
+}
+
+#[derive(serde::Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Chain {
+    Complete,
+    IssuerMissing,
+    RootNotTrusted,
+    OtherRoot,
+    NotCurrent,
+    Blocked,
+    Unknown,
+}
+
+pub fn health(der: &[u8]) -> Option<CertificateHealth> {
+    with_context(der, |context| {
+        let (chain, issuers) = chain(context);
+        CertificateHealth {
+            days_left: Certificate(context).days_left(),
+            chain,
+            issuers,
+        }
+    })
+}
+
+pub fn summary(der: &[u8]) -> Option<Summary> {
+    let mut in_windows = false;
+    // An unreadable store is already reported by the authentication check.
+    let _ = visit(CERT_SYSTEM_STORE_CURRENT_USER, "MY", |cert| {
+        in_windows |= cert.der() == der;
+    });
+    with_context(der, |context| Summary {
+        days_left: Certificate(context).days_left(),
+        issuer: Certificate(context).authority(CERT_NAME_ISSUER_FLAG),
+        in_windows,
+    })
+}
+
+fn with_context<T>(der: &[u8], read: impl FnOnce(&CERT_CONTEXT) -> T) -> Option<T> {
+    // SAFETY: Windows copies the encoded bytes and returns an owned context.
+    let context =
+        unsafe { CertCreateCertificateContext(X509_ASN_ENCODING, der.as_ptr(), der.len() as u32) };
+    if context.is_null() {
+        return None;
+    }
+    // SAFETY: the context stays live until it is freed after the last use.
+    let result = read(unsafe { &*context });
+    unsafe { CertFreeCertificateContext(context) };
+    Some(result)
+}
+
+fn chain(cert: &CERT_CONTEXT) -> (Chain, Vec<String>) {
+    // Use only what is already on this PC: no issuer download, no root update
+    // and no revocation lookup. The checks never contact a network.
+    const LOCAL_ONLY: u32 = CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL
+        | CERT_CHAIN_DISABLE_AIA
+        | CERT_CHAIN_DISABLE_AUTH_ROOT_AUTO_UPDATE;
+    let params = CERT_CHAIN_PARA {
+        cbSize: size_of::<CERT_CHAIN_PARA>() as u32,
+        ..Default::default()
+    };
+    let mut context = ptr::null_mut();
+    // SAFETY: a successful call returns at least one simple chain with at
+    // least one element. Check the counts anyway before following a pointer.
+    unsafe {
+        if CertGetCertificateChain(
+            ptr::null_mut(),
+            cert,
+            ptr::null(),
+            ptr::null_mut(),
+            &params,
+            LOCAL_ONLY,
+            ptr::null(),
+            &mut context,
+        ) == 0
+        {
+            return (Chain::Unknown, vec![]);
+        }
+        let mut dod_root = false;
+        let mut issuers = Vec::new();
+        let errors = (*context).TrustStatus.dwErrorStatus;
+        if (*context).cChain > 0 {
+            let simple = &**(*context).rgpChain.add((*context).cChain as usize - 1);
+            if simple.cElement > 0 {
+                // The first element is the card certificate. Never name it.
+                for i in 1..simple.cElement as usize {
+                    let element = &**simple.rgpElement.add(i);
+                    issuers.push(Certificate(&*element.pCertContext).authority(0));
+                }
+                let last = &**simple.rgpElement.add(simple.cElement as usize - 1);
+                if errors & CERT_TRUST_IS_PARTIAL_CHAIN != 0 {
+                    let missing = Certificate(&*last.pCertContext);
+                    issuers.push(missing.authority(CERT_NAME_ISSUER_FLAG));
+                }
+                let sha256 = format!(
+                    "{:x}",
+                    Sha256::digest(Certificate(&*last.pCertContext).der())
+                );
+                dod_root = crate::cert_store::is_required_root(&sha256);
+            }
+        }
+        CertFreeCertificateChain(context);
+        (classify_chain(errors, dod_root), issuers)
+    }
+}
+
+fn classify_chain(errors: u32, dod_root: bool) -> Chain {
+    let has = |flag| errors & flag != 0;
+    if has(CERT_TRUST_IS_EXPLICIT_DISTRUST | CERT_TRUST_IS_REVOKED) {
+        Chain::Blocked
+    } else if has(CERT_TRUST_IS_PARTIAL_CHAIN) {
+        Chain::IssuerMissing
+    } else if has(CERT_TRUST_IS_UNTRUSTED_ROOT) {
+        Chain::RootNotTrusted
+    } else if has(CERT_TRUST_IS_NOT_TIME_VALID) {
+        Chain::NotCurrent
+    } else if errors != CERT_TRUST_NO_ERROR {
+        Chain::Unknown
+    } else if dod_root {
+        Chain::Complete
+    } else {
+        Chain::OtherRoot
+    }
+}
+
+// Certificates that stay behind when a CAC is replaced. The issuer name only
+// raises a hint here. It never establishes trust.
+pub fn expired_dod_certificates() -> Result<usize, ()> {
+    let mut count = 0;
+    visit(CERT_SYSTEM_STORE_CURRENT_USER, "MY", |cert| {
+        if cert.days_left() < 0 && is_dod(&cert.name(CERT_NAME_ISSUER_FLAG)) {
+            count += 1;
+        }
+    })?;
+    Ok(count)
+}
+
+fn is_dod(name: &str) -> bool {
+    name.to_ascii_lowercase().starts_with("dod ")
+}
+
+// Whole days, rounded down, so a certificate that expired an hour ago is -1.
+fn days_until(expiry: FILETIME, now: SystemTime) -> i64 {
+    const UNIX_EPOCH_AS_FILETIME: i64 = 11_644_473_600;
+    let ticks = (i64::from(expiry.dwHighDateTime) << 32) | i64::from(expiry.dwLowDateTime);
+    let now = now
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    (ticks / 10_000_000 - UNIX_EPOCH_AS_FILETIME - now).div_euclid(86_400)
 }
 
 #[derive(Clone, Copy)]
@@ -155,6 +329,35 @@ impl Certificate<'_> {
         unsafe { CertVerifyTimeValidity(ptr::null(), self.0.pCertInfo) == 0 }
     }
 
+    fn days_left(&self) -> i64 {
+        // SAFETY: Windows fills pCertInfo for every certificate context.
+        days_until(unsafe { (*self.0.pCertInfo).NotAfter }, SystemTime::now())
+    }
+
+    // Only DoD authority names are shown. The issuer of a test or self-signed
+    // certificate could be a person.
+    fn authority(&self, flags: u32) -> String {
+        Some(self.name(flags))
+            .filter(|name| is_dod(name))
+            .unwrap_or_else(|| "Another authority".into())
+    }
+
+    // Display name of the subject, or of the issuer with its flag.
+    fn name(&self, flags: u32) -> String {
+        let mut buf = [0u16; 256];
+        let len = unsafe {
+            CertGetNameStringW(
+                self.0,
+                CERT_NAME_SIMPLE_DISPLAY_TYPE,
+                flags,
+                ptr::null(),
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+            )
+        };
+        String::from_utf16_lossy(&buf[..len.saturating_sub(1) as usize])
+    }
+
     fn provider(&self) -> Provider {
         let mut len = 0;
         // SAFETY: first query the required size, then provide aligned storage
@@ -196,21 +399,7 @@ impl Certificate<'_> {
 
     // A name can only raise a warning. It can never establish trust.
     fn is_interop_cross_certificate(&self) -> bool {
-        let name = |flags| {
-            let mut buf = [0u16; 256];
-            let len = unsafe {
-                CertGetNameStringW(
-                    self.0,
-                    CERT_NAME_SIMPLE_DISPLAY_TYPE,
-                    flags,
-                    ptr::null(),
-                    buf.as_mut_ptr(),
-                    buf.len() as u32,
-                )
-            };
-            String::from_utf16_lossy(&buf[..len.saturating_sub(1) as usize])
-        };
-        is_interop_names(&name(0), &name(CERT_NAME_ISSUER_FLAG))
+        is_interop_names(&self.name(0), &self.name(CERT_NAME_ISSUER_FLAG))
     }
 }
 
@@ -263,6 +452,72 @@ fn visit(location: u32, name: &str, mut action: impl FnMut(Certificate<'_>)) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chain_errors_map_to_the_most_useful_cause() {
+        assert_eq!(classify_chain(0, true), Chain::Complete);
+        assert_eq!(classify_chain(0, false), Chain::OtherRoot);
+        assert_eq!(
+            classify_chain(CERT_TRUST_IS_PARTIAL_CHAIN, false),
+            Chain::IssuerMissing
+        );
+        assert_eq!(
+            classify_chain(CERT_TRUST_IS_UNTRUSTED_ROOT, true),
+            Chain::RootNotTrusted
+        );
+        assert_eq!(
+            classify_chain(CERT_TRUST_IS_NOT_TIME_VALID, true),
+            Chain::NotCurrent
+        );
+        assert_eq!(
+            classify_chain(
+                CERT_TRUST_IS_EXPLICIT_DISTRUST | CERT_TRUST_IS_PARTIAL_CHAIN,
+                false
+            ),
+            Chain::Blocked
+        );
+        assert_eq!(
+            classify_chain(CERT_TRUST_IS_NOT_SIGNATURE_VALID, true),
+            Chain::Unknown
+        );
+    }
+
+    #[test]
+    fn expiry_counts_whole_days_and_goes_negative_after_expiry() {
+        use std::time::Duration;
+        let at = |unix: i64| {
+            let ticks = ((unix + 11_644_473_600) * 10_000_000) as u64;
+            FILETIME {
+                dwLowDateTime: ticks as u32,
+                dwHighDateTime: (ticks >> 32) as u32,
+            }
+        };
+        let now = 1_800_000_000;
+        let clock = UNIX_EPOCH + Duration::from_secs(now as u64);
+        assert_eq!(days_until(at(now + 10 * 86_400), clock), 10);
+        assert_eq!(days_until(at(now + 3_600), clock), 0);
+        assert_eq!(days_until(at(now - 3_600), clock), -1);
+    }
+
+    #[test]
+    fn a_real_store_certificate_builds_a_chain_and_garbage_does_not() {
+        assert!(health(&[1, 2, 3]).is_none());
+        let mut der = Vec::new();
+        visit(CERT_SYSTEM_STORE_LOCAL_MACHINE, "ROOT", |cert| {
+            if der.is_empty() && cert.current() {
+                der = cert.der().to_vec();
+            }
+        })
+        .unwrap();
+        let result = health(&der).unwrap();
+        assert!(result.days_left >= 0);
+        assert_ne!(result.chain, Chain::IssuerMissing);
+        // A root is its own chain, so there is no authority above it.
+        assert!(result.issuers.is_empty());
+        let summary = summary(&der).unwrap();
+        assert!(!summary.in_windows);
+        assert!(is_dod(&summary.issuer) || summary.issuer == "Another authority");
+    }
 
     #[test]
     fn a_cached_copy_alone_is_insufficient() {
@@ -340,7 +595,10 @@ mod tests {
         assert_eq!(provider_name(&buffer, total_bytes - 2), None);
         // Length smaller than header or larger than backing slice.
         assert_eq!(provider_name(&buffer, struct_bytes - 1), None);
-        assert_eq!(provider_name(&buffer, size_of_val(buffer.as_slice()) + 2), None);
+        assert_eq!(
+            provider_name(&buffer, size_of_val(buffer.as_slice()) + 2),
+            None
+        );
         // Misaligned (odd byte offset) pointer.
         unsafe {
             let info = buffer.as_mut_ptr().cast::<CRYPT_KEY_PROV_INFO>();

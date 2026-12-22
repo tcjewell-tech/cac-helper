@@ -26,6 +26,24 @@
       </div>
       <div id="checks"></div>
     </section>
+    <section id="notes" hidden aria-labelledby="notes-heading">
+      <h2 id="notes-heading">Good to know</h2>
+      <ul id="note-list"></ul>
+    </section>
+    <section id="card" hidden aria-labelledby="card-heading">
+      <h2 id="card-heading">Your card</h2>
+      <p id="pin"></p>
+      <p id="tip"></p>
+      <ul id="cert-list"></ul>
+    </section>
+    <section id="history" hidden aria-labelledby="history-heading">
+      <div class="section-heading">
+        <h2 id="history-heading">Since your last sign-in</h2>
+        <button id="forget" type="button">Forget</button>
+      </div>
+      <p id="history-text"></p>
+      <ul id="change-list"></ul>
+    </section>
     <section id="key-test" hidden aria-labelledby="test-heading">
       <div class="section-heading">
         <h2 id="test-heading">Local authentication test</h2>
@@ -40,26 +58,45 @@
       <p id="instructions"></p>
       <div class="actions">
         <button class="primary" id="login" type="button">Open DoD Cyber Exchange ↗</button>
+        <button id="milconnect" type="button">Open milConnect ↗</button>
         <button id="success" type="button">It worked</button>
         <button id="failure" type="button">It failed</button>
       </div>
       <p id="feedback" role="status"></p>
       <div id="trouble" hidden>
-        <ul>
-          <li>For a security warning, stop. Check the address and DoD roots. Never bypass a certificate warning.</li>
-          <li>No certificate prompt? Close the browser, reinsert the card and try again. If the local test passed, ask your support desk about the site’s browser and network requirements.</li>
-          <li>PIN rejected? Stop before the card locks. Contact your ID card office.</li>
-          <li>Access denied after signing in? Check your account permissions and whether the site requires an approved device or network.</li>
-        </ul>
-        <button id="help" type="button">DoD PKI help ↗</button>
+        <label for="symptom">What happened when you signed in?</label>
+        <select id="symptom">
+          <option value="">Choose what you saw</option>
+        </select>
+        <label for="error-text">Or paste the error message</label>
+        <input id="error-text" type="text" maxlength="2000" autocomplete="off" spellcheck="false" placeholder="Example: ERR_BAD_SSL_CLIENT_AUTH_CERT">
+        <div aria-live="polite">
+          <p id="cause"></p>
+          <ol id="steps"></ol>
+        </div>
+        <div class="actions">
+          <button id="help" type="button">DoD PKI help ↗</button>
+          <button id="office" type="button">Find an ID card office ↗</button>
+        </div>
       </div>
     </section>
     <details id="extra" hidden>
-      <summary>Firefox preferences</summary>
+      <summary>Firefox details</summary>
       <div id="optional"></div>
     </details>
+    <details id="support" hidden>
+      <summary>Support report</summary>
+      <div class="support-body">
+        <label for="report">Copy this text for your support desk. It has no names, card numbers or PINs.</label>
+        <textarea id="report" readonly rows="12" spellcheck="false"></textarea>
+        <div class="actions">
+          <button id="copy" type="button">Copy report</button>
+          <span id="copy-status" role="status"></span>
+        </div>
+      </div>
+    </details>
     <p id="link-error" role="alert"></p>
-    <footer>Unofficial tool. Not endorsed by DoD. Checks run locally. CAC Helper never receives your PIN or changes certificates.</footer>
+    <footer>Unofficial tool. Not endorsed by DoD. Checks run locally. CAC Helper never receives your PIN or changes certificates. When you select It worked, it saves the check results on this PC.</footer>
   </main>
 </body>
 </html>
