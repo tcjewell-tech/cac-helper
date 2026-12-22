@@ -275,3 +275,19 @@ The Chrome Web Store fee is a small paid account beyond the two the doc allows. 
 **Checked on hardware (2026-12-22).** One real CAC on Windows reported 3 tries left. The count stayed at 3 through 7 scans and 4 checks in the app window.
 
 **Open.** The count has not been seen to go down after a wrong PIN, and only one card and reader were tested.
+
+---
+
+## ADR-009: Add DoD Root CA 6 before InstallRoot (2026-12-22)
+
+**Status:** Accepted (owner asked for the steps). Builds on ADR-007 #4.
+
+**Context.** ADR-007 sends Windows users to DISA InstallRoot. On a PC without DoD roots, InstallRoot 5.6 alone isn't enough. Its built-in list has no DoD Root CA 6, and its Online Update server uses a certificate that chains to that root (VERIFICATION E6).
+
+**Decision.** When DoD Root CA 6 is missing, the app first gives steps to add only that root by hand from DISA's PKCS#7 bundle. The user compares the thumbprint in the Windows security warning. Then the InstallRoot steps follow: Start menu, **Online Update**, **Install Certificates**. The app still installs nothing itself.
+
+**Rejected.**
+- *The wizard's automatic store choice.* It put a self-signed test root in the Intermediate store.
+- *Placing the whole `.p7b` file in Trusted Root.* The file also holds 21 intermediates.
+- *`Import-Certificate` with the `.p7b` file.* It takes the first certificate, which is DOD DERILITY CA-3.
+- *`crl.disa.mil` as the source.* It redirects to a server that a PC without DoD Root CA 6 doesn't trust.
