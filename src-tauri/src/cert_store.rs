@@ -17,6 +17,11 @@ const ROOTS: [(&str, &str); 3] = [
     ),
 ];
 
+#[cfg(windows)]
+pub fn is_required_root(sha256: &str) -> bool {
+    ROOTS.iter().any(|(_, hash)| *hash == sha256)
+}
+
 #[derive(Serialize, Debug, PartialEq, Eq)]
 pub enum Location {
     #[cfg(windows)]

@@ -6,11 +6,129 @@ use std::{
 
 #[derive(Default, Serialize)]
 pub struct FirefoxCheck {
+    #[serde(flatten)]
+    install: Install,
+    policy: Policy,
     profiles: usize,
     skipped: usize,
     client_certs_disabled: bool,
     roots_disabled: bool,
     extra_module: bool,
+}
+
+#[derive(Default, Serialize, Debug, PartialEq, Eq)]
+struct Install {
+    version: Option<String>,
+    esr: bool,
+}
+
+// None means that no policy sets the value.
+#[derive(Default, Serialize, Debug, PartialEq, Eq)]
+struct Policy {
+    import_roots: Option<bool>,
+    client_certs: Option<bool>,
+}
+
+impl Policy {
+    fn or(self, other: Policy) -> Policy {
+        Policy {
+            import_roots: self.import_roots.or(other.import_roots),
+            client_certs: self.client_certs.or(other.client_certs),
+        }
+    }
+}
+
+// shortcut: one install only, extend when users report side-by-side ESR setups.
+#[cfg(windows)]
+fn install_dir() -> Option<PathBuf> {
+    use crate::windows_env::read_string;
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    [
+        (HKEY_LOCAL_MACHINE, r"SOFTWARE\Mozilla\Mozilla Firefox"),
+        (
+            HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\WOW6432Node\Mozilla\Mozilla Firefox",
+        ),
+        (HKEY_CURRENT_USER, r"SOFTWARE\Mozilla\Mozilla Firefox"),
+    ]
+    .into_iter()
+    .find_map(|(root, key)| {
+        let current = read_string(root, key, "CurrentVersion")?;
+        read_string(root, &format!(r"{key}\{current}\Main"), "Install Directory")
+    })
+    .map(PathBuf::from)
+}
+
+#[cfg(target_os = "macos")]
+fn install_dir() -> Option<PathBuf> {
+    let dir = PathBuf::from("/Applications/Firefox.app/Contents/Resources");
+    dir.is_dir().then_some(dir)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn install_dir() -> Option<PathBuf> {
+    None
+}
+
+fn parse_application_ini(content: &str) -> Install {
+    let value = |key: &str| {
+        content
+            .lines()
+            .find_map(|line| line.trim().strip_prefix(key)?.strip_prefix('='))
+    };
+    Install {
+        // The version reaches the support report, so accept only its known form.
+        version: value("Version")
+            .filter(|v| v.starts_with(|c: char| c.is_ascii_digit()) && v.len() <= 20)
+            .map(str::to_owned),
+        esr: value("SourceRepository").is_some_and(|v| v.contains("esr")),
+    }
+}
+
+// A preference policy is a bare value or an object with Value and Status.
+// "clear" returns the preference to its default and ignores Value.
+fn preference(preferences: &serde_json::Value, key: &str) -> Option<bool> {
+    let entry = preferences.get(key)?;
+    if entry.get("Status").and_then(|s| s.as_str()) == Some("clear") {
+        return None;
+    }
+    entry
+        .as_bool()
+        .or_else(|| entry.get("Value").and_then(|v| v.as_bool()))
+}
+
+fn parse_policies_json(content: &str) -> Policy {
+    let json: serde_json::Value = serde_json::from_str(content).unwrap_or_default();
+    let policies = &json["policies"];
+    Policy {
+        import_roots: policies["Certificates"]["ImportEnterpriseRoots"].as_bool(),
+        client_certs: preference(&policies["Preferences"], CLIENT_CERTS),
+    }
+}
+
+#[cfg(windows)]
+fn group_policy() -> Policy {
+    use crate::windows_env::{read_dword, read_string};
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    const KEY: &str = r"SOFTWARE\Policies\Mozilla\Firefox";
+    let read = |root| Policy {
+        import_roots: read_dword(
+            root,
+            &format!(r"{KEY}\Certificates"),
+            "ImportEnterpriseRoots",
+        )
+        .map(|v| v != 0),
+        client_certs: read_string(root, KEY, "Preferences")
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .and_then(|json| preference(&json, CLIENT_CERTS)),
+    };
+    read(HKEY_LOCAL_MACHINE).or(read(HKEY_CURRENT_USER))
+}
+
+// macOS configuration profiles are not read. The page says so.
+#[cfg(not(windows))]
+fn group_policy() -> Policy {
+    Policy::default()
 }
 
 fn firefox_root_dir() -> Option<PathBuf> {
@@ -107,7 +225,18 @@ fn inspect_profile(report: &mut FirefoxCheck, prefs: &str, overrides: &str, modu
 }
 
 pub fn check() -> FirefoxCheck {
-    let mut report = FirefoxCheck::default();
+    let mut report = FirefoxCheck {
+        policy: group_policy(),
+        ..Default::default()
+    };
+    if let Some(dir) = install_dir() {
+        let read = |path: &str| fs::read_to_string(dir.join(path)).unwrap_or_default();
+        report.install = parse_application_ini(&read("application.ini"));
+        // Group Policy takes precedence over the file.
+        report.policy = report
+            .policy
+            .or(parse_policies_json(&read("distribution/policies.json")));
+    }
     let Some(root) = firefox_root_dir() else {
         return report;
     };
@@ -134,6 +263,56 @@ pub fn check() -> FirefoxCheck {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_version_and_esr_and_rejects_unexpected_text() {
+        let release = "[App]\r\nName=Firefox\r\nVersion=162.0.1\r\nSourceRepository=https://hg.mozilla.org/releases/mozilla-release\r\n[Gecko]\r\nMinVersion=162.0.1\r\n";
+        let install = parse_application_ini(release);
+        assert_eq!(install.version.as_deref(), Some("162.0.1"));
+        assert!(!install.esr);
+        assert!(
+            parse_application_ini(
+                "SourceRepository=https://hg.mozilla.org/releases/mozilla-esr115"
+            )
+            .esr
+        );
+        assert_eq!(parse_application_ini("Version=<b>").version, None);
+        assert_eq!(parse_application_ini(""), Install::default());
+    }
+
+    #[test]
+    fn policies_report_only_values_they_set() {
+        let policy = parse_policies_json(
+            r#"{"policies":{"Certificates":{"ImportEnterpriseRoots":true},
+                "Preferences":{"security.osclientcerts.autoload":{"Value":false,"Status":"locked"}}}}"#,
+        );
+        assert_eq!(policy.import_roots, Some(true));
+        assert_eq!(policy.client_certs, Some(false));
+        let cleared = r#"{"policies":{"Preferences":{"security.osclientcerts.autoload":{"Value":false,"Status":"clear"}}}}"#;
+        assert_eq!(parse_policies_json(cleared), Policy::default());
+        for text in ["", "not json", "[]", r#"{"policies":7}"#] {
+            assert_eq!(parse_policies_json(text), Policy::default());
+        }
+    }
+
+    #[test]
+    fn group_policy_wins_over_the_policy_file() {
+        let group = Policy {
+            import_roots: Some(false),
+            client_certs: None,
+        };
+        let file = Policy {
+            import_roots: Some(true),
+            client_certs: Some(true),
+        };
+        assert_eq!(
+            group.or(file),
+            Policy {
+                import_roots: Some(false),
+                client_certs: Some(true)
+            }
+        );
+    }
 
     #[test]
     fn parses_relative_and_absolute_profiles() {

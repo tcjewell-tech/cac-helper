@@ -28,10 +28,45 @@ pub struct ReaderStatus {
 #[derive(Serialize)]
 struct AuthCheck {
     authentication: Authentication,
+    // None means that the card didn't report a count.
+    pin_tries: Option<u8>,
+    #[cfg(windows)]
+    #[serde(flatten)]
+    health: Option<crate::windows_store::CertificateHealth>,
+    #[cfg(windows)]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    certificates: Vec<CardCertificate>,
     // Keep the card binding in Rust. Never send it to the webview or logs.
     #[cfg(windows)]
     #[serde(skip)]
     fingerprint: Option<[u8; 32]>,
+}
+
+#[cfg(windows)]
+#[derive(Serialize)]
+struct CardCertificate {
+    purpose: Purpose,
+    // None with absent unset means that the certificate couldn't be read.
+    #[serde(flatten)]
+    summary: Option<crate::windows_store::Summary>,
+    absent: bool,
+}
+
+#[cfg(windows)]
+#[derive(Serialize, Clone, Copy, Debug, Eq, PartialEq)]
+enum Purpose {
+    Authentication,
+    Signature,
+    Encryption,
+    CardOnly,
+}
+
+#[cfg(windows)]
+#[derive(Debug, Eq, PartialEq)]
+enum Object {
+    Found(Vec<u8>),
+    Absent,
+    Unreadable,
 }
 
 #[derive(Serialize, Clone, Copy, Debug, Eq, PartialEq)]
@@ -48,6 +83,8 @@ pub enum Authentication {
     NotInWindows,
     #[cfg(windows)]
     CertificateUnreadable,
+    #[cfg(windows)]
+    CertificateAbsent,
     #[cfg(windows)]
     StoreUnavailable,
     #[cfg(not(windows))]
@@ -71,6 +108,31 @@ impl DetectionResult {
         }
         first.fingerprint
     }
+}
+
+#[derive(Serialize, Debug, Default, PartialEq, Eq)]
+pub struct Presence {
+    readers: usize,
+    cards: usize,
+    // Insertions and removals so far. Shows a swap that leaves counts equal.
+    events: u32,
+}
+
+// Reads reader state only. Never connects to a card, so it can't disturb
+// another app or a PIN prompt.
+pub fn presence() -> Presence {
+    let count = || -> Result<Presence, Error> {
+        let states = reader_states(&Context::establish(Scope::User)?)?;
+        Ok(Presence {
+            readers: states.len(),
+            cards: states
+                .iter()
+                .filter(|s| s.event_state().contains(State::PRESENT))
+                .count(),
+            events: states.iter().map(|s| s.event_count()).sum(),
+        })
+    };
+    count().unwrap_or_default()
 }
 
 fn is_reader(name: &str) -> bool {
@@ -112,8 +174,7 @@ pub fn detect_readers() -> DetectionResult {
     })
 }
 
-fn scan() -> Result<DetectionResult, Error> {
-    let ctx = Context::establish(Scope::User)?;
+fn reader_states(ctx: &Context) -> Result<Vec<ReaderState>, Error> {
     let mut states: Vec<_> = ctx
         .list_readers_owned()?
         .into_iter()
@@ -123,6 +184,12 @@ fn scan() -> Result<DetectionResult, Error> {
     if !states.is_empty() {
         ctx.get_status_change(Duration::ZERO, &mut states)?;
     }
+    Ok(states)
+}
+
+fn scan() -> Result<DetectionResult, Error> {
+    let ctx = Context::establish(Scope::User)?;
+    let states = reader_states(&ctx)?;
     let mut readers = Vec::new();
     for state in states {
         let (outcome, auth) = inspect(&ctx, &state);
@@ -174,7 +241,8 @@ fn inspect(ctx: &Context, reader: &ReaderState) -> (DetectionOutcome, Option<Aut
 }
 
 // NIST SP 800-73, parts 1 and 2. Only public application selection and
-// public certificate reads. No VERIFY, PIN, private key, or signing operation.
+// public object reads, plus the PIN status query in pin_tries (ADR-008).
+// Never send a PIN, use a private key or sign anything here.
 // Prefer the version-independent AID. Some cards expect the full AID.
 const PIV: &[u8] = &[0, 0xa4, 4, 0, 9, 0xa0, 0, 0, 3, 8, 0, 0, 0x10, 0, 0];
 const PIV_V1: &[u8] = &[
@@ -190,7 +258,11 @@ fn probe(card: &Card) -> (DetectionOutcome, Option<AuthCheck>) {
         return (DetectionOutcome::CardUnreadable, None);
     };
     let outcome = identify(|cmd| exchange(card, protocol, cmd).map(|(sw, _)| sw));
-    let auth = (outcome == DetectionOutcome::PivCard).then(|| check_authentication(card, protocol));
+    let auth = (outcome == DetectionOutcome::PivCard).then(|| {
+        let mut auth = check_authentication(card, protocol);
+        auth.pin_tries = pin_tries(card, protocol);
+        auth
+    });
     (outcome, auth)
 }
 
@@ -250,28 +322,111 @@ fn exchange_with(
     None
 }
 
+// The Discovery Object says if the card's main PIN is the PIV PIN (80) or the
+// global PIN (00). NIST SP 800-73-5, part 1, section 3.3.2.
+fn pin_reference(discovery: &[u8]) -> u8 {
+    let policy = discovery.windows(5).find(|w| w[..3] == [0x5f, 0x2f, 2]);
+    match policy {
+        Some([.., first, 0x20]) if first & 0x20 != 0 => 0x00,
+        _ => 0x80,
+    }
+}
+
+// NIST SP 800-73-5, part 2, section 3.2.1: VERIFY without a data field returns
+// the tries left and leaves the retry counter unchanged. T=0 needs a zero
+// length byte.
+fn pin_status_command(protocol: Protocol, reference: u8) -> Vec<u8> {
+    let mut command = vec![0, 0x20, 0, reference];
+    if protocol == Protocol::T0 {
+        command.push(0);
+    }
+    command
+}
+
+fn tries_left(reply: &[u8]) -> Option<u8> {
+    match reply {
+        [0x63, count @ 0xc0..=0xcf] => Some(count & 0x0f),
+        [0x69, 0x83] => Some(0),
+        // 90 00 means that the PIN is already accepted, so there is no count.
+        _ => None,
+    }
+}
+
+fn pin_tries(card: &Card, protocol: Protocol) -> Option<u8> {
+    const DISCOVERY: &[u8] = &[0, 0xcb, 0x3f, 0xff, 3, 0x5c, 1, 0x7e, 0];
+    let discovery = match exchange(card, protocol, DISCOVERY)? {
+        (0x9000, data) => data,
+        _ => vec![],
+    };
+    // Send this once and directly. exchange() can resend a command with a
+    // changed length, which must never happen to VERIFY.
+    let mut buf = [0; 258];
+    let command = pin_status_command(protocol, pin_reference(&discovery));
+    tries_left(card.transmit(&command, &mut buf).ok()?)
+}
+
 #[cfg(windows)]
 fn check_authentication(card: &Card, protocol: Protocol) -> AuthCheck {
     use sha2::{Digest, Sha256};
-    // 5FC105 is the PIV Authentication certificate, distinct from email
-    // signing, key management, and card authentication certificates.
-    const GET_AUTH: &[u8] = &[0, 0xcb, 0x3f, 0xff, 5, 0x5c, 3, 0x5f, 0xc1, 5, 0];
-    let der = exchange(card, protocol, GET_AUTH)
-        .filter(|(sw, _)| *sw == 0x9000)
-        .and_then(|(_, data)| certificate(&data));
-    if let Some(der) = der {
-        let authentication = crate::windows_store::authentication(&der);
-        let fingerprint =
-            (authentication == Authentication::Matched).then(|| Sha256::digest(&der).into());
-        AuthCheck {
-            authentication,
-            fingerprint,
+    // NIST SP 800-73-5, part 1, table 3. The read rule for all four public
+    // certificates is Always, so a contact reader never needs a PIN.
+    let [auth, others @ ..] = [
+        (Purpose::Authentication, 0x05),
+        (Purpose::Signature, 0x0a),
+        (Purpose::Encryption, 0x0b),
+        (Purpose::CardOnly, 0x01),
+    ]
+    .map(|(purpose, tag)| (purpose, read_certificate(card, protocol, tag)));
+    let (authentication, health, fingerprint) = match &auth.1 {
+        Object::Found(der) => {
+            let authentication = crate::windows_store::authentication(der);
+            (
+                authentication,
+                crate::windows_store::health(der),
+                (authentication == Authentication::Matched).then(|| Sha256::digest(der).into()),
+            )
         }
-    } else {
-        AuthCheck {
-            authentication: Authentication::CertificateUnreadable,
-            fingerprint: None,
+        Object::Absent => (Authentication::CertificateAbsent, None, None),
+        Object::Unreadable => (Authentication::CertificateUnreadable, None, None),
+    };
+    AuthCheck {
+        authentication,
+        pin_tries: None,
+        health,
+        certificates: std::iter::once(auth)
+            .chain(others)
+            .map(|(purpose, object)| CardCertificate {
+                purpose,
+                absent: object == Object::Absent,
+                summary: match object {
+                    Object::Found(der) => crate::windows_store::summary(&der),
+                    _ => None,
+                },
+            })
+            .collect(),
+        fingerprint,
+    }
+}
+
+#[cfg(windows)]
+fn read_certificate(card: &Card, protocol: Protocol, tag: u8) -> Object {
+    classify_object(exchange(
+        card,
+        protocol,
+        &[0, 0xcb, 0x3f, 0xff, 5, 0x5c, 3, 0x5f, 0xc1, tag, 0],
+    ))
+}
+
+#[cfg(windows)]
+fn classify_object(reply: Option<(u16, Vec<u8>)>) -> Object {
+    match reply {
+        Some((0x6a82, _)) => Object::Absent,
+        // Some cards return an empty object for a certificate they don't have.
+        Some((0x9000, data)) if matches!(data[..], [] | [0x53, 0] | [0x53, _, 0x70, 0, ..]) => {
+            Object::Absent
         }
+        Some((0x9000, data)) => certificate(&data).map_or(Object::Unreadable, Object::Found),
+        _ => Object::Unreadable,
     }
 }
 
@@ -279,6 +434,7 @@ fn check_authentication(card: &Card, protocol: Protocol) -> AuthCheck {
 fn check_authentication(_: &Card, _: Protocol) -> AuthCheck {
     AuthCheck {
         authentication: Authentication::ManualCheck,
+        pin_tries: None,
     }
 }
 
@@ -338,6 +494,9 @@ mod tests {
             outcome: PivCard,
             auth: Some(AuthCheck {
                 authentication: Authentication::Matched,
+                pin_tries: Some(3),
+                health: None,
+                certificates: vec![],
                 fingerprint: Some([id; 32]),
             }),
         };
@@ -350,7 +509,8 @@ mod tests {
         assert_eq!(
             json["readers"][0],
             serde_json::json!({
-                "name": "reader", "outcome": "PivCard", "authentication": "Matched"
+                "name": "reader", "outcome": "PivCard", "authentication": "Matched",
+                "pin_tries": 3
             })
         );
         result.readers.push(card(2));
@@ -359,6 +519,48 @@ mod tests {
         assert_ne!(result.test_target(), Some([1; 32]));
         result.readers.clear();
         assert_eq!(result.test_target(), None);
+    }
+
+    #[test]
+    fn the_pin_status_query_never_carries_data() {
+        assert_eq!(pin_status_command(Protocol::T1, 0x80), [0, 0x20, 0, 0x80]);
+        // P3 is 0, so the card expects no bytes after the header.
+        assert_eq!(
+            pin_status_command(Protocol::T0, 0x80),
+            [0, 0x20, 0, 0x80, 0]
+        );
+    }
+
+    #[test]
+    fn pin_tries_come_only_from_a_status_reply() {
+        assert_eq!(tries_left(&[0x63, 0xc3]), Some(3));
+        assert_eq!(tries_left(&[0x63, 0xc0]), Some(0));
+        assert_eq!(tries_left(&[0x69, 0x83]), Some(0));
+        for other in [
+            &[0x90, 0][..],
+            &[0x63, 0x00],
+            &[0x6a, 0x88],
+            &[0x6c, 8],
+            &[],
+        ] {
+            assert_eq!(tries_left(other), None);
+        }
+    }
+
+    #[test]
+    fn the_discovery_object_selects_the_main_pin() {
+        let object = |first, second| {
+            let mut data = vec![0x7e, 0x12, 0x4f, 0x0b];
+            data.extend([0xa0, 0, 0, 3, 8, 0, 0, 0x10, 0, 1, 0]);
+            data.extend([0x5f, 0x2f, 2, first, second]);
+            data
+        };
+        assert_eq!(pin_reference(&object(0x40, 0)), 0x80);
+        assert_eq!(pin_reference(&object(0x60, 0x10)), 0x80);
+        assert_eq!(pin_reference(&object(0x60, 0x20)), 0x00);
+        // The second byte has no meaning when the global PIN is not enabled.
+        assert_eq!(pin_reference(&object(0x40, 0x20)), 0x80);
+        assert_eq!(pin_reference(&[]), 0x80);
     }
 
     #[test]
@@ -444,6 +646,26 @@ mod tests {
         let mut invalid = data;
         invalid[12] = 1;
         assert!(certificate(&invalid).is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_missing_certificate_is_not_a_read_error() {
+        let found = vec![0x53, 8, 0x70, 3, 1, 2, 3, 0x71, 1, 0];
+        assert_eq!(
+            classify_object(Some((0x9000, found))),
+            Object::Found(vec![1, 2, 3])
+        );
+        for empty in [vec![], vec![0x53, 0], vec![0x53, 5, 0x70, 0, 0x71, 1, 0]] {
+            assert_eq!(classify_object(Some((0x9000, empty))), Object::Absent);
+        }
+        assert_eq!(classify_object(Some((0x6a82, vec![]))), Object::Absent);
+        assert_eq!(classify_object(Some((0x6982, vec![]))), Object::Unreadable);
+        assert_eq!(
+            classify_object(Some((0x9000, vec![0x53, 9]))),
+            Object::Unreadable
+        );
+        assert_eq!(classify_object(None), Object::Unreadable);
     }
 
     #[cfg(windows)]

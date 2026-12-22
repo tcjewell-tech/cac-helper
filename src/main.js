@@ -1,4 +1,9 @@
-import { guide } from "./guide.js";
+import { explain } from "./errors.js";
+import { firefoxLines, guide } from "./guide.js";
+import { changes, forget, load, save, snapshot } from "./history.js";
+import { recheck } from "./recheck.js";
+import { report } from "./report.js";
+import { SYMPTOMS, advice } from "./symptoms.js";
 
 const byId = id => document.getElementById(id);
 const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
@@ -9,6 +14,14 @@ function el(tag, text, className) {
   if (className) node.className = className;
   return node;
 }
+
+function list(tag, items) {
+  const node = el(tag);
+  node.append(...items.map(item => el("li", item)));
+  return node;
+}
+
+const today = () => new Date().toLocaleDateString("en-CA");
 
 async function openPage(page) {
   byId("link-error").textContent = "";
@@ -38,17 +51,25 @@ function renderCheck(check, expanded, windows) {
   const body = el("div", null, "body");
   body.append(el("p", hint));
   if (check.readerHelp) {
-    body.append(el("p", "If it’s already plugged in, try a different USB port. Look under Smart card readers in Device Manager and check the Smart Card service in Services."));
+    body.append(el("p", "If it’s already plugged in, try a different USB port. Look under Smart card readers in Device Manager."));
+  }
+  if (check.steps?.length) body.append(list("ol", check.steps));
+  if (check.path?.length) {
+    body.append(el("p", "Who issued your certificate:"));
+    const path = list("ol", check.path);
+    path.className = "path";
+    body.append(path);
   }
   for (const [name, status] of check.details) {
     const line = el("div", null, "evidence");
     line.append(el("span", name), el("strong", status));
     body.append(line);
   }
-  if (check.tools || check.help) {
+  if (check.tools || check.help || check.office) {
     const buttons = el("div", null, "actions");
     if (check.tools) buttons.append(pageButton(windows ? "Find DISA InstallRoot ↗" : "DoD PKI tools ↗", "Tools"));
     if (check.help) buttons.append(pageButton("DoD PKI help ↗", "Help"));
+    if (check.office) buttons.append(pageButton("Find an ID card office ↗", "IdCardOffice"));
     body.append(buttons);
   }
   row.append(heading, body);
@@ -57,24 +78,88 @@ function renderCheck(check, expanded, windows) {
 }
 
 function optional(data) {
-  const f = data.firefox;
-  const lines = [];
-  if (f.profiles) {
-    lines.push("Firefox profiles checked for saved preferences: " + f.profiles + ".");
-    if (f.client_certs_disabled) lines.push("A profile has disabled OS client certificates (security.osclientcerts.autoload).");
-    if (f.roots_disabled) lines.push("A profile has disabled OS root import (security.enterprise_roots.enabled).");
-    if (f.extra_module) lines.push("A profile lists an extra security module. Check for duplicates if you get repeated prompts.");
-    if (!f.client_certs_disabled && !f.roots_disabled) lines.push("No explicit opt-out found for OS certificates in the preferences checked.");
-  } else {
-    lines.push("No readable local Firefox preferences found.");
-  }
-  if (f.skipped) lines.push("Profiles skipped: " + f.skipped + ".");
-  lines.push("Firefox version and managed policies aren’t checked.");
+  const lines = firefoxLines(data);
   if (data.platform !== "windows" && data.middleware.length) {
     lines.push("Middleware files found: " + data.middleware.join(", ") + ". The libraries weren’t loaded.");
   }
   byId("optional").replaceChildren(...lines.map(line => el("p", line)));
   byId("extra").hidden = false;
+}
+
+function renderNotes(notes) {
+  byId("note-list").replaceChildren(...notes.map(([title, text]) => {
+    const item = el("li");
+    item.append(el("strong", title), el("p", text));
+    return item;
+  }));
+  byId("notes").hidden = !notes.length;
+}
+
+function renderCard(model) {
+  byId("pin").textContent = model.pin;
+  byId("pin").className = model.lowTries && !model.test ? "low" : "";
+  byId("tip").textContent = model.tip;
+  byId("cert-list").replaceChildren(...model.certificates.map(cert => {
+    const item = el("li", null, cert.pick ? "pick" : "");
+    item.append(el("strong", cert.name), el("p", cert.use), el("p", cert.status));
+    return item;
+  }));
+  byId("card").hidden = !model.certificates.length && !model.pin;
+}
+
+function renderHistory(data) {
+  const saved = load(localStorage);
+  byId("history").hidden = !saved;
+  if (!saved) return;
+  const changed = changes(saved, data);
+  byId("history-text").textContent = "You confirmed a sign-in on " + saved.date + ". " + (changed.length
+    ? "If sign-in fails now, look at these changes first:"
+    : "Nothing that CAC Helper can compare has changed since then.");
+  byId("change-list").replaceChildren(...changed.map(c => el("li", c.name + ": " + c.before + " → " + c.now)));
+}
+
+function updateReport() {
+  byId("report").value = report(lastScan, lastReport, {
+    version, signIn, symptom: byId("symptom").value, date: today(), saved: load(localStorage),
+    error: explain(byId("error-text").value, lastReport)?.title,
+  });
+  byId("copy-status").textContent = "";
+}
+
+async function copyReport() {
+  const box = byId("report");
+  try {
+    await navigator.clipboard.writeText(box.value);
+    byId("copy-status").textContent = "Copied. Read it before you send it.";
+  } catch {
+    box.focus();
+    box.select();
+    byId("copy-status").textContent = "Couldn’t copy. The text is selected, so press Ctrl+C or Command+C.";
+  }
+}
+
+function renderSteps(cause, steps) {
+  byId("cause").textContent = cause;
+  byId("steps").replaceChildren(...steps.map(step => el("li", step)));
+  updateReport();
+}
+
+function renderAdvice() {
+  byId("error-text").value = "";
+  renderSteps("", advice(byId("symptom").value, lastScan, lastReport));
+}
+
+function renderError() {
+  const text = byId("error-text").value.trim();
+  byId("symptom").value = "";
+  const found = explain(text, lastReport);
+  renderSteps(found ? found.title : text ? "This message isn’t in the list. Choose the closest answer above." : "", found?.steps ?? []);
+}
+
+function browserHint(data, windows) {
+  const name = data.system?.default_browser;
+  if (["Microsoft Edge", "Google Chrome", "Firefox"].includes(name)) return "The link opens in " + name + ", your default browser.";
+  return windows ? "The link opens in your default browser. Use Chrome or Edge if you can." : "The link opens in your default browser.";
 }
 
 function summary(eyebrow, title, hint) {
@@ -85,6 +170,10 @@ function summary(eyebrow, title, hint) {
 
 let lastReport;
 let lastScan;
+let lastScanTime = 0;
+let cardReader = null;
+let signIn = null;
+let version = "";
 function render(data, result = null) {
   const model = guide(data, result);
   summary(model.ready ? "Ready for browser sign-in" : "Next step", model.next, model.hint);
@@ -98,6 +187,7 @@ function render(data, result = null) {
   hint.hidden = !!model.test && !model.canTest;
   hint.textContent = model.canTest
     ? "Check your CAC key without opening a website. After you confirm, Windows may prompt for your PIN. A cached PIN may skip the prompt."
+    : model.lowTries ? "Not available because a wrong PIN could block your card."
     : model.multiple ? "Leave just one PIV card inserted and check again."
     : "Available when one PIV card matches a Microsoft smart card provider.";
   const status = byId("test-result");
@@ -106,13 +196,35 @@ function render(data, result = null) {
     const [state, title, detail] = model.test;
     status.className = state;
     status.append(el("strong", title), el("p", detail));
+    if (["PinRejected", "PinBlocked"].includes(result)) status.append(pageButton("Find an ID card office ↗", "IdCardOffice"));
   }
   const browser = model.windows ? "Chrome or Edge" : "Safari";
-  byId("instructions").textContent = "Use " + browser + " to sign in to the site you need, or try Login with DoD CAC at www.cyber.mil. Choose the PIV Authentication certificate. Enter your PIN only in the system smart card prompt. The link opens in your default browser.";
+  byId("instructions").textContent = "Use " + browser + " to sign in to the site you need, or try Login with DoD CAC at www.cyber.mil. " + (model.tip || "Choose the PIV Authentication certificate.") + " Enter your PIN only in the system smart card prompt. " + browserHint(data, model.windows);
   byId("sign-in").hidden = model.stop;
   optional(data);
+  renderNotes(model.notes);
+  renderCard(model);
+  renderHistory(data);
   lastReport = model;
   lastScan = data;
+  if (data.reader.outcome === "PivCard") cardReader = data.reader;
+  byId("support").hidden = false;
+  updateReport();
+}
+
+function clearSignIn() {
+  signIn = null;
+  byId("trouble").hidden = true;
+  byId("symptom").value = "";
+  byId("error-text").value = "";
+  byId("cause").textContent = "";
+  byId("steps").replaceChildren();
+  byId("feedback").replaceChildren();
+}
+
+function clearResults() {
+  for (const id of ["sign-in", "extra", "key-test", "notes", "card", "history", "support"]) byId(id).hidden = true;
+  for (const id of ["checks", "checked", "link-error", "test-result"]) byId(id).replaceChildren();
 }
 
 async function testAuthentication() {
@@ -121,8 +233,7 @@ async function testAuthentication() {
   button.disabled = true;
   byId("refresh").disabled = true;
   byId("sign-in").inert = true;
-  byId("trouble").hidden = true;
-  byId("feedback").replaceChildren();
+  clearSignIn();
   byId("test-result").textContent = "Waiting for Windows. You can cancel in the Windows dialog.";
   let result;
   try {
@@ -137,38 +248,94 @@ async function testAuthentication() {
   render(lastScan, result);
 }
 
-async function refresh() {
+// An automatic check keeps the last results on screen until new ones arrive.
+async function refresh(automatic = false) {
   const button = byId("refresh");
   if (button.disabled) return;
   button.disabled = true;
   button.textContent = "Checking…";
-  summary("Local checks", "Checking your setup…", "No PIN needed.");
-  for (const id of ["sign-in", "extra", "trouble", "key-test"]) byId(id).hidden = true;
-  for (const id of ["checks", "checked", "feedback", "link-error", "test-result"]) byId(id).replaceChildren();
+  if (!automatic) {
+    summary("Local checks", "Checking your setup…", "No PIN needed.");
+    clearResults();
+  }
+  // These buttons need results, and an automatic check leaves them on screen.
+  byId("sign-in").inert = true;
+  clearSignIn();
   lastReport = null;
   lastScan = null;
   try {
     render(await invoke("check_all"));
   } catch {
+    clearResults();
     summary("Check unavailable", "Couldn’t finish the checks", "Run CAC Helper as a desktop app. Reconnect the reader and try again.");
   } finally {
     button.disabled = false;
     button.textContent = "Check again";
+    byId("sign-in").inert = false;
+    lastScanTime = Date.now();
   }
 }
 
-byId("refresh").addEventListener("click", refresh);
+let retries = 0;
+async function watchReader() {
+  const idle = () => lastScan && !document.hidden && !byId("refresh").disabled;
+  if (idle()) {
+    const data = lastScan;
+    const now = await invoke("card_presence").catch(() => null);
+    // A check or key test may have started while the poll was running.
+    if (idle() && data === lastScan) {
+      const reading = lastReport.stop || !byId("trouble").hidden;
+      const action = recheck({ data, now, reading, retries, elapsed: Date.now() - lastScanTime });
+      if (action === "notice") byId("checked").textContent = "Reader or card changed. Select Check again.";
+      else if (action) {
+        retries = action === "retry" ? retries + 1 : 0;
+        await refresh(true);
+      }
+    }
+  }
+  setTimeout(watchReader, 2000);
+}
+
+byId("symptom").append(...SYMPTOMS.map(([id, label]) => {
+  const option = el("option", label);
+  option.value = id;
+  return option;
+}));
+byId("symptom").addEventListener("change", renderAdvice);
+byId("error-text").addEventListener("input", renderError);
+byId("forget").addEventListener("click", () => {
+  if (!forget(localStorage)) return;
+  byId("history").hidden = true;
+  updateReport();
+});
+byId("milconnect").addEventListener("click", () => openPage("MilConnect"));
+byId("office").addEventListener("click", () => openPage("IdCardOffice"));
+byId("copy").addEventListener("click", copyReport);
+byId("refresh").addEventListener("click", () => {
+  retries = 0;
+  refresh();
+});
 byId("test-btn").addEventListener("click", testAuthentication);
 byId("login").addEventListener("click", () => openPage("SignIn"));
 byId("help").addEventListener("click", () => openPage("Help"));
 byId("success").addEventListener("click", () => {
-  byId("trouble").hidden = true;
+  clearSignIn();
+  signIn = "worked";
   summary("Your result", "Sign-in worked", "You confirmed access to that site. Other sites may have separate access requirements.");
-  byId("feedback").textContent = "Sign-in confirmed by you for this session.";
+  // The card may already be out of the reader, so use the last one checked.
+  byId("feedback").textContent = save(localStorage, snapshot({ ...lastScan, reader: cardReader ?? lastScan.reader }, today()))
+    ? "Saved. If sign-in stops working, CAC Helper can show what changed."
+    : "Sign-in confirmed by you for this session.";
+  renderHistory(lastScan);
+  updateReport();
 });
 byId("failure").addEventListener("click", () => {
+  signIn = "failed";
   byId("trouble").hidden = false;
   summary("Your result", "Sign-in didn’t work", lastReport?.first?.result[2] || "Check the symptoms below, then try again.");
-  byId("feedback").textContent = "What happened when you signed in?";
+  byId("feedback").replaceChildren();
+  updateReport();
 });
-refresh();
+window.__TAURI__?.app.getVersion().then(value => { version = value; }, () => {})
+  .then(() => lastScan && updateReport());
+refresh().then(watchReader);
