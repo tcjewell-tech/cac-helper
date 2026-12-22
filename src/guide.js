@@ -87,7 +87,10 @@ function readiness(outcome, auth, test) {
   }
   if (test === TEST_RESULTS.CheckAgain) return ["wait", "Waiting for a fresh check", "Select Check again to confirm the current card and provider."];
   if (test && test !== TEST_RESULTS.Cancelled) return test;
-  if (outcome === "LegacyCard" || auth === "NotInWindows") {
+  if (outcome === "LegacyCard") {
+    return ["warn", "Additional middleware may be needed", "Windows’ built-in PIV driver doesn’t support legacy-only cards. Confirm your organization’s middleware requirements before installing anything."];
+  }
+  if (auth === "NotInWindows") {
     return ["warn", "Additional middleware may be needed", "Check the driver and Certificate Propagation service first. Confirm your organization’s middleware requirements before installing anything."];
   }
   if (outcome !== "PivCard") return ["wait", "Waiting for a card", "Connect your reader and insert a CAC to check the Windows provider."];
@@ -106,7 +109,8 @@ export function guide(data, testResult = null) {
   const test = testResult ? TEST_RESULTS[testResult] || TEST_RESULTS.Unavailable : null;
   const auth = testResult === "CheckAgain" ? AUTH.Waiting
     : outcome === "PivCard" ? AUTH[selected?.authentication] || AUTH.CertificateUnreadable : AUTH.Waiting;
-  const multiple = readers.filter(r => r.outcome === "PivCard").length > 1;
+  const multiple = selected?.authentication === "Matched"
+    && readers.filter(r => r.outcome === "PivCard").length > 1;
   const canTest = windows && outcome === "PivCard" && selected?.authentication === "Matched"
     && !multiple && (!test || testResult === "Cancelled");
   const roots = rootCheck(data.trust, windows);

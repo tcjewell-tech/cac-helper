@@ -90,9 +90,17 @@ test("readiness uses the live provider and keeps the private key test optional",
   }
   input.reader.readers.push({ outcome: "PivCard", authentication: "Matched" });
   assert.equal(guide(input).canTest, false);
+  assert.equal(guide(input).multiple, true);
+  // Two non-matched PIV cards should not claim that leaving one card enables testing.
+  const unmatchedMulti = fixture("NoKeyLink");
+  unmatchedMulti.reader.readers.push({ name: "Other", outcome: "PivCard", authentication: "NotInWindows" });
+  assert.equal(guide(unmatchedMulti).canTest, false);
+  assert.equal(guide(unmatchedMulti).multiple, false);
   input.reader = { outcome: "LegacyCard", readers: [] };
-  assert.equal(guide(input).checks[3].result[0], "warn");
-  assert.equal(guide(input).canTest, false);
+  const legacy = guide(input);
+  assert.equal(legacy.checks[3].result[0], "warn");
+  assert.doesNotMatch(legacy.checks[3].result[2], /Certificate Propagation/);
+  assert.equal(legacy.canTest, false);
 });
 
 test("test results remain separate from browser success and DoD trust", () => {

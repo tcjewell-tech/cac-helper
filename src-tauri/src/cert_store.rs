@@ -29,7 +29,7 @@ pub enum Location {
     NotCurrent,
     #[cfg(windows)]
     IntermediateOnly,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", test))]
     SystemKeychain,
     Missing,
     Unknown,
@@ -42,8 +42,38 @@ pub struct TrustCheck {
 }
 
 #[cfg(windows)]
+const fn hex_nibble(b: u8) -> u8 {
+    match b {
+        b'0'..=b'9' => b - b'0',
+        b'a'..=b'f' => b - b'a' + 10,
+        b'A'..=b'F' => b - b'A' + 10,
+        _ => panic!("invalid hex digit in root fingerprint"),
+    }
+}
+
+#[cfg(windows)]
+const fn decode_sha256(hex: &str) -> [u8; 32] {
+    let bytes = hex.as_bytes();
+    assert!(bytes.len() == 64);
+    let mut out = [0u8; 32];
+    let mut i = 0;
+    while i < 32 {
+        out[i] = (hex_nibble(bytes[i * 2]) << 4) | hex_nibble(bytes[i * 2 + 1]);
+        i += 1;
+    }
+    out
+}
+
+#[cfg(windows)]
+const ROOT_HASHES: [[u8; 32]; 3] = [
+    decode_sha256(ROOTS[0].1),
+    decode_sha256(ROOTS[1].1),
+    decode_sha256(ROOTS[2].1),
+];
+
+#[cfg(windows)]
 pub fn check_trust_status() -> TrustCheck {
-    summarize(crate::windows_store::inventory().ok().as_ref())
+    summarize(crate::windows_store::inventory(&ROOT_HASHES).ok().as_ref())
 }
 
 #[cfg(windows)]
@@ -51,7 +81,8 @@ fn summarize(stores: Option<&crate::windows_store::Inventory>) -> TrustCheck {
     use crate::windows_store::Root;
     let roots = ROOTS
         .into_iter()
-        .map(|(name, hash)| {
+        .zip(ROOT_HASHES)
+        .map(|((name, _), hash)| {
             let Some(s) = stores else {
                 return (name, Location::Unknown);
             };
@@ -80,6 +111,37 @@ fn summarize(stores: Option<&crate::windows_store::Inventory>) -> TrustCheck {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn parse_macos_security_output(listing: Option<&str>) -> TrustCheck {
+    let hashes: Vec<&str> = listing
+        .into_iter()
+        .flat_map(str::lines)
+        .filter_map(|line| {
+            let (prefix, value) = line.trim().split_once(':')?;
+            prefix
+                .eq_ignore_ascii_case("sha-256 hash")
+                .then(|| value.trim())
+        })
+        .collect();
+    let roots = ROOTS
+        .into_iter()
+        .map(|(name, hash)| {
+            let location = if listing.is_none() {
+                Location::Unknown
+            } else if hashes.iter().any(|h| h.eq_ignore_ascii_case(hash)) {
+                Location::SystemKeychain
+            } else {
+                Location::Missing
+            };
+            (name, location)
+        })
+        .collect();
+    TrustCheck {
+        roots,
+        misplaced: false,
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub fn check_trust_status() -> TrustCheck {
     // Presence in the System keychain is not proof of admin trust settings.
@@ -93,24 +155,8 @@ pub fn check_trust_status() -> TrustCheck {
         .output()
         .ok()
         .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).to_ascii_lowercase());
-    let roots = ROOTS
-        .into_iter()
-        .map(|(name, hash)| {
-            let location = match &listing {
-                Some(text) if text.split_whitespace().any(|s| s == hash) => {
-                    Location::SystemKeychain
-                }
-                Some(_) => Location::Missing,
-                None => Location::Unknown,
-            };
-            (name, location)
-        })
-        .collect();
-    TrustCheck {
-        roots,
-        misplaced: false,
-    }
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    parse_macos_security_output(listing.as_deref())
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -121,21 +167,42 @@ pub fn check_trust_status() -> TrustCheck {
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::windows_store::{Inventory, Root};
 
-    fn root(i: usize) -> Root {
-        Root {
-            sha256: ROOTS[i].1.into(),
+    #[test]
+    fn macos_security_output_requires_sha256_hash_line() {
+        let listing = format!(
+            "SHA-256 hash: {}\nSHA-1 hash: deadbeef\nkeychain: \"/Library/Keychains/System.keychain\"\n\
+             \"labl\"<blob>=\"{}\"\n\
+             sha-256 hash: {}\n",
+            ROOTS[0].1.to_ascii_uppercase(),
+            ROOTS[1].1,
+            ROOTS[2].1,
+        );
+        let parsed = parse_macos_security_output(Some(&listing));
+        assert_eq!(parsed.roots[0].1, Location::SystemKeychain);
+        assert_eq!(parsed.roots[1].1, Location::Missing);
+        assert_eq!(parsed.roots[2].1, Location::SystemKeychain);
+        assert_eq!(
+            parse_macos_security_output(None).roots[0].1,
+            Location::Unknown
+        );
+    }
+
+    #[cfg(windows)]
+    fn root(i: usize) -> crate::windows_store::Root {
+        crate::windows_store::Root {
+            sha256: ROOT_HASHES[i],
             current: true,
         }
     }
 
+    #[cfg(windows)]
     #[test]
     fn account_and_machine_roots_count_but_intermediates_do_not() {
-        let stores = Inventory {
+        let stores = crate::windows_store::Inventory {
             machine: vec![root(0)],
             user: vec![root(0), root(1)],
             intermediates: vec![root(2)],
@@ -147,12 +214,13 @@ mod tests {
         assert_eq!(r.roots[2].1, Location::IntermediateOnly);
     }
 
+    #[cfg(windows)]
     #[test]
     fn blocked_outdated_missing_and_unavailable_are_distinct() {
-        let stores = Inventory {
+        let stores = crate::windows_store::Inventory {
             machine: vec![
                 root(0),
-                Root {
+                crate::windows_store::Root {
                     current: false,
                     ..root(1)
                 },
