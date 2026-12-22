@@ -9,84 +9,89 @@
   <script type="module" src="main.js"></script>
 </head>
 <body>
-  <main>
-    <header>
-      <span class="mark" aria-hidden="true"></span>
-      <h1>CAC Helper</h1>
+  <main id="app" data-card="unknown" class="checking">
+    <!-- The reader: the card goes in at the top, and one trace runs from its chip to each check. -->
+    <svg id="board" aria-hidden="true">
+      <g id="traces">
+        <g><path class="rest"/><path class="lit" pathLength="1"/></g>
+        <g><path class="rest"/><path class="lit" pathLength="1"/></g>
+        <g><path class="rest"/><path class="lit" pathLength="1"/></g>
+        <g><path class="rest"/><path class="lit" pathLength="1"/></g>
+      </g>
+      <g id="reader">
+        <path class="pins" d="M58 116h10v26H58zM72 116h10v26H72zM86 116h10v26H86zM100 116h10v26h-10z"/>
+        <g id="plastic">
+          <rect class="shadow" x="22" y="-60" width="132" height="246" rx="9"/>
+          <rect class="body" x="18" y="-60" width="132" height="240" rx="9"/>
+          <svg x="18" y="0" width="132" height="168"><path class="guilloche" d="M-12 -1.3Q0 4.0 6 6.7Q12 9.3 18 10.9Q24 12.6 30 12.6Q36 12.5 42 10.9Q48 9.2 54 6.5Q60 3.9 66 1.2Q72 -1.4 78 -3.0Q84 -4.6 90 -4.6Q96 -4.5 102 -2.8Q108 -1.1 114 1.6Q120 4.3 126 6.9Q132 9.5 138 11.1M-12 9.2Q0 14.6 6 16.6Q12 18.6 18 19.2Q24 19.7 30 18.6Q36 17.5 42 15.1Q48 12.7 54 10.0Q60 7.3 66 5.3Q72 3.3 78 2.8Q84 2.3 90 3.4Q96 4.6 102 7.0Q108 9.4 114 12.1Q120 14.8 126 16.8Q132 18.8 138 19.2M-12 19.7Q0 24.1 6 25.1Q12 26.2 18 25.6Q24 25.1 30 23.2Q36 21.3 42 18.7Q48 16.2 54 14.0Q60 11.8 66 10.8Q72 9.8 78 10.4Q84 11.0 90 12.9Q96 14.9 102 17.4Q108 20.0 114 22.1Q120 24.3 126 25.2Q132 26.2 138 25.6M-12 29.3Q0 31.9 6 31.9Q12 31.9 18 30.6Q24 29.2 30 27.1Q36 24.9 42 22.8Q48 20.6 54 19.3Q60 18.0 66 18.1Q72 18.1 78 19.5Q84 20.9 90 23.0Q96 25.2 102 27.3Q108 29.5 114 30.7Q120 32.0 126 31.9Q132 31.8 138 30.4M-12 37.2Q0 38.0 6 37.2Q12 36.4 18 34.8Q24 33.2 30 31.3Q36 29.5 42 28.1Q48 26.7 54 26.4Q60 26.0 66 26.8Q72 27.6 78 29.3Q84 30.9 90 32.8Q96 34.6 102 36.0Q108 37.3 114 37.6Q120 37.9 126 37.1Q132 36.3 138 34.6M-12 43.5Q0 42.9 6 41.8Q12 40.8 18 39.4Q24 38.0 30 36.8Q36 35.6 42 35.1Q48 34.5 54 34.9Q60 35.2 66 36.2Q72 37.3 78 38.7Q84 40.1 90 41.2Q96 42.4 102 42.9Q108 43.5 114 43.1Q120 42.8 126 41.7Q132 40.7 138 39.3M-12 48.6Q0 47.6 6 46.8Q12 46.0 18 45.2Q24 44.4 30 43.9Q36 43.4 42 43.4Q48 43.4 54 43.9Q60 44.4 66 45.3Q72 46.1 78 46.9Q84 47.7 90 48.2Q96 48.6 102 48.6Q108 48.6 114 48.1Q120 47.5 126 46.7Q132 45.9 138 45.1M-12 53.7Q0 53.2 6 52.9Q12 52.6 18 52.4Q24 52.2 30 52.2Q36 52.1 42 52.2Q48 52.3 54 52.6Q60 52.8 66 53.1Q72 53.4 78 53.6Q84 53.8 90 53.8Q96 53.9 102 53.8Q108 53.7 114 53.4Q120 53.2 126 52.9Q132 52.6 138 52.4M-12 59.6Q0 60.2 6 60.5Q12 60.7 18 60.9Q24 61.0 30 60.9Q36 60.8 42 60.6Q48 60.4 54 60.1Q60 59.8 66 59.5Q72 59.3 78 59.1Q84 59.0 90 59.1Q96 59.2 102 59.4Q108 59.6 114 59.9Q120 60.2 126 60.5Q132 60.8 138 60.9M-12 67.0Q0 68.7 6 69.2Q12 69.7 18 69.7Q24 69.7 30 69.1Q36 68.6 42 67.8Q48 66.9 54 66.1Q60 65.3 66 64.8Q72 64.3 78 64.3Q84 64.3 90 64.9Q96 65.4 102 66.3Q108 67.1 114 67.9Q120 68.8 126 69.2Q132 69.7 138 69.7M-12 75.9Q0 78.0 6 78.2Q12 78.5 18 77.9Q24 77.3 30 76.1Q36 74.9 42 73.5Q48 72.1 54 71.0Q60 70.0 66 69.8Q72 69.5 78 70.1Q84 70.7 90 72.0Q96 73.2 102 74.6Q108 76.0 114 77.0Q120 78.0 126 78.3Q132 78.5 138 77.9M-12 85.5Q0 87.0 6 86.6Q12 86.2 18 84.8Q24 83.4 30 81.5Q36 79.6 42 78.0Q48 76.4 54 75.7Q60 75.0 66 75.4Q72 75.8 78 77.3Q84 78.7 90 80.6Q96 82.5 102 84.1Q108 85.7 114 86.4Q120 87.1 126 86.6Q132 86.1 138 84.6M-12 95.0Q0 94.9 6 93.6Q12 92.2 18 90.0Q24 87.9 30 85.7Q36 83.6 42 82.3Q48 81.0 54 81.0Q60 81.1 66 82.5Q72 83.9 78 86.1Q84 88.3 90 90.4Q96 92.5 102 93.8Q108 95.0 114 94.9Q120 94.8 126 93.4Q132 92.0 138 89.8M-12 103.2Q0 101.0 6 98.8Q12 96.6 18 94.0Q24 91.5 30 89.6Q36 87.8 42 87.3Q48 86.8 54 87.9Q60 89.0 66 91.3Q72 93.6 78 96.1Q84 98.6 90 100.5Q96 102.3 102 102.7Q108 103.2 114 102.0Q120 100.9 126 98.6Q132 96.3 138 93.8M-12 109.6Q0 105.5 6 102.7Q12 100.0 18 97.7Q24 95.3 30 94.3Q36 93.2 42 93.9Q48 94.5 54 96.6Q60 98.7 66 101.4Q72 104.1 78 106.5Q84 108.8 90 109.8Q96 110.8 102 110.1Q108 109.4 114 107.3Q120 105.2 126 102.5Q132 99.7 138 97.4M-12 114.2Q0 108.8 6 106.2Q12 103.6 18 102.0Q24 100.4 30 100.4Q36 100.5 42 102.2Q48 103.9 54 106.6Q60 109.3 66 111.9Q72 114.6 78 116.1Q84 117.7 90 117.5Q96 117.4 102 115.7Q108 113.9 114 111.3Q120 108.6 126 105.9Q132 103.3 138 101.8M-12 117.7Q0 112.3 6 110.3Q12 108.3 18 107.8Q24 107.3 30 108.5Q36 109.6 42 112.0Q48 114.4 54 117.1Q60 119.8 66 121.8Q72 123.8 78 124.2Q84 124.7 90 123.5Q96 122.3 102 119.8Q108 117.4 114 114.7Q120 112.0 126 110.1Q132 108.2 138 107.7M-12 121.2Q0 116.8 6 115.8Q12 114.8 18 115.4Q24 116.0 30 118.0Q36 119.9 42 122.4Q48 125.0 54 127.1Q60 129.3 66 130.2Q72 131.2 78 130.5Q84 129.9 90 128.0Q96 126.0 102 123.5Q108 120.9 114 118.8Q120 116.6 126 115.7Q132 114.8 138 115.5M-12 125.7Q0 123.1 6 123.1Q12 123.2 18 124.5Q24 125.9 30 128.1Q36 130.2 42 132.3Q48 134.4 54 135.7Q60 137.0 66 136.9Q72 136.8 78 135.4Q84 134.0 90 131.8Q96 129.7 102 127.6Q108 125.5 114 124.2Q120 123.0 126 123.1Q132 123.3 138 124.7M-12 131.8Q0 131.1 6 131.9Q12 132.7 18 134.3Q24 135.9 30 137.8Q36 139.6 42 140.9Q48 142.3 54 142.6Q60 142.9 66 142.1Q72 141.3 78 139.6Q84 138.0 90 136.2Q96 134.3 102 133.0Q108 131.7 114 131.4Q120 131.1 126 132.0Q132 132.8 138 134.5M-12 139.6Q0 140.2 6 141.3Q12 142.3 18 143.7Q24 145.0 30 146.2Q36 147.4 42 147.9Q48 148.4 54 148.1Q60 147.7 66 146.7Q72 145.6 78 144.3Q84 142.9 90 141.7Q96 140.6 102 140.1Q108 139.6 114 139.9Q120 140.3 126 141.4Q132 142.4 138 143.8M-12 148.5Q0 149.5 6 150.3Q12 151.1 18 151.9Q24 152.6 30 153.1Q36 153.6 42 153.5Q48 153.5 54 153.0Q60 152.5 66 151.7Q72 150.9 78 150.1Q84 149.3 90 148.9Q96 148.4 102 148.5Q108 148.5 114 149.0Q120 149.5 126 150.4Q132 151.2 138 151.9"/></svg>
+          <path class="print" d="M34 40h72M34 54h48"/>
+          <rect class="chip" x="54" y="92" width="60" height="52" rx="9"/>
+          <path class="cuts" d="M54 105h20M54 118h20M54 131h20M94 105h20M94 118h20M94 131h20M74 92v7a6 6 0 0 0 0 12v14a6 6 0 0 0 0 12v7M94 92v7a6 6 0 0 1 0 12v14a6 6 0 0 1 0 12v7"/>
+        </g>
+        <path class="slot" d="M8 0h152v5H8z"/>
+      </g>
+    </svg>
+
+    <div class="bar">
+      <span id="checked"></span>
       <button id="refresh" type="button">Check again</button>
-    </header>
-    <section class="summary" aria-live="polite" aria-atomic="true">
-      <div class="next-title">
-        <p id="eyebrow">Local checks</p>
-        <h2 id="next">Checking your setup…</h2>
-      </div>
+    </div>
+    <section id="status" aria-live="polite" aria-atomic="true">
+      <h1 id="next">Checking your setup…</h1>
       <p id="hint">You won’t need your PIN for these checks.</p>
-      <svg id="card-art" class="checking" viewBox="0 0 176 112" aria-hidden="true">
-        <rect class="plastic" x="1" y="1" width="174" height="110" rx="10"/>
-        <path class="print" d="M104 40h52M104 52h36M104 64h44"/>
-        <path class="pad" d="M28 32h23v21a8 8 0 0 0-5 3H20V40a8 8 0 0 1 8-8z"/>
-        <path class="pad" d="M55 32h23a8 8 0 0 1 8 8v16H60a8 8 0 0 0-5-3z"/>
-        <path class="pad" d="M20 60h26a8 8 0 0 0 5 3v21H28a8 8 0 0 1-8-8z"/>
-        <path class="pad" d="M60 60h26v16a8 8 0 0 1-8 8H55V63a8 8 0 0 0 5-3z"/>
-      </svg>
     </section>
-    <section aria-labelledby="check-heading">
-      <div class="section-heading">
-        <h2 id="check-heading">Setup checks</h2>
-        <span id="checked"></span>
-      </div>
-      <div id="checks"></div>
-    </section>
+
+    <section aria-label="Setup checks" id="checks"></section>
+
     <section id="notes" hidden aria-labelledby="notes-heading">
       <h2 id="notes-heading">Good to know</h2>
       <ul id="note-list"></ul>
     </section>
-    <section id="card" hidden aria-labelledby="card-heading">
-      <h2 id="card-heading">Your card</h2>
-      <p id="pin"></p>
-      <p id="tip"></p>
-      <ul id="cert-list"></ul>
-    </section>
     <section id="history" hidden aria-labelledby="history-heading">
-      <div class="section-heading">
-        <h2 id="history-heading">Since your last sign-in</h2>
-        <button id="forget" type="button">Forget</button>
-      </div>
+      <h2 id="history-heading">Since your last sign-in</h2>
       <p id="history-text"></p>
       <ul id="change-list"></ul>
+      <button id="forget" type="button">Forget</button>
     </section>
-    <section id="key-test" hidden aria-labelledby="test-heading">
-      <div class="section-heading">
-        <h2 id="test-heading">Local authentication test</h2>
-        <span>Optional</span>
-      </div>
-      <p id="test-hint"></p>
-      <button id="test-btn" type="button" hidden>Test authentication</button>
-      <div id="test-result" role="status" aria-live="polite"></div>
-    </section>
+
     <section id="sign-in" hidden aria-labelledby="signin-heading">
       <h2 id="signin-heading">Try your CAC</h2>
-      <ol id="instructions"></ol>
-      <div class="actions">
-        <button class="primary" id="login" type="button">Open DoD Cyber Exchange ↗</button>
-        <button id="milconnect" type="button">Open milConnect ↗</button>
+      <ol class="stages">
+        <li>
+          <p id="open-site"></p>
+          <div class="actions">
+            <button class="primary" id="login" type="button">Open DoD Cyber Exchange ↗</button>
+            <button id="milconnect" type="button">Open milConnect ↗</button>
+          </div>
+        </li>
+        <li>
+          <p id="tip"></p>
+          <ul id="cert-list" aria-label="Certificates on your card"></ul>
+        </li>
+        <li>
+          <p>Enter your PIN only in the system smart card prompt.</p>
+          <p id="pin"></p>
+        </li>
+      </ol>
+      <div id="outcome" role="group" aria-labelledby="outcome-label">
+        <h2 id="outcome-label">Did the sign-in work?</h2>
+        <div class="actions">
+          <button id="success" type="button">It worked</button>
+          <button id="failure" type="button">It failed</button>
+        </div>
+        <p id="feedback" role="status"></p>
       </div>
-      <div class="outcome" role="group" aria-labelledby="outcome-label">
-        <span id="outcome-label">Did the sign-in work?</span>
-        <button id="success" type="button">It worked</button>
-        <button id="failure" type="button">It failed</button>
-      </div>
-      <p id="feedback" role="status"></p>
       <div id="trouble" hidden>
-        <label for="symptom">What happened when you signed in?</label>
-        <select id="symptom">
-          <option value="">Choose what you saw</option>
-        </select>
-        <label for="error-text">Or paste the error message</label>
-        <input id="error-text" type="text" maxlength="2000" autocomplete="off" spellcheck="false" placeholder="Example: ERR_BAD_SSL_CLIENT_AUTH_CERT">
-        <div aria-live="polite">
+        <fieldset id="symptoms">
+          <legend>What happened when you signed in?</legend>
+        </fieldset>
+        <div id="paste">
+          <label for="error-text">Or paste the error message</label>
+          <input id="error-text" type="text" maxlength="2000" autocomplete="off" spellcheck="false" placeholder="Example: ERR_BAD_SSL_CLIENT_AUTH_CERT">
+        </div>
+        <div id="answer" aria-live="polite">
           <p id="cause"></p>
-          <ol id="steps"></ol>
+          <ol id="steps" class="steps"></ol>
         </div>
         <div class="actions">
           <button id="help" type="button">DoD PKI help ↗</button>
@@ -94,14 +99,21 @@
         </div>
       </div>
     </section>
-    <div class="more">
+
+    <section id="key-test" hidden aria-labelledby="test-heading">
+      <h2 id="test-heading">Local authentication test <small>Optional</small></h2>
+      <p id="test-hint"></p>
+      <button id="test-btn" type="button" hidden>Test authentication</button>
+      <div id="test-result" role="status" aria-live="polite"></div>
+    </section>
+
     <details id="extra" hidden>
       <summary>Firefox details</summary>
-      <div id="optional"></div>
+      <div id="optional" class="body"></div>
     </details>
     <details id="support" hidden>
       <summary>Support report</summary>
-      <div class="support-body">
+      <div class="body">
         <label for="report">Copy this text for your support desk. It has no names, card numbers or PINs.</label>
         <textarea id="report" readonly rows="12" spellcheck="false"></textarea>
         <div class="actions">
@@ -110,7 +122,6 @@
         </div>
       </div>
     </details>
-    </div>
     <p id="link-error" role="alert"></p>
     <footer>Unofficial tool. Not endorsed by DoD. Checks run locally. CAC Helper never receives your PIN or changes certificates. When you select It worked, it saves the check results on this PC.</footer>
   </main>

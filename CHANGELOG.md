@@ -24,9 +24,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Run all UI tests in CI.
 
 ### Visual design
-- Draw the card in the top panel. Its four chip contacts are the four setup checks, and each one turns gold when its check passes.
-- Keep passed checks quiet and give color only to problems. Number the steps and put the thumbprint in its own box.
+- Show the window as a card reader. The card slides in when the reader finds it, and a line runs from the chip to each check. The line turns gold when the check passes, breaks where there is a problem and is dashed when you must confirm the result yourself.
+- Put sign-in in three steps: open a site, choose the marked certificate, then enter the PIN. The PIN tries left are next to the PIN step.
+- Replace the list box for a failed sign-in with a list of answers. The steps open under the answer that you select.
+- Keep the last results on screen during a new check.
+- Number the steps and put the thumbprint in its own box.
 - Improve the dark theme, the narrow layout and the contrast of borders and text.
+- Don't show a PIN message on a Mac, because the Mac version doesn't ask the card for its count.
 
 ### Local Windows build
 - Added middleware readiness based on the live card's Windows key provider and an optional, user-confirmed local authentication test. Windows handles PIN prompts and signs a fresh random challenge. CAC Helper verifies the signature locally.
