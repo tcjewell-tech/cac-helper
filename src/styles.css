@@ -28,7 +28,6 @@
   font: 14px/21px "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
   color: var(--ink);
   background: var(--page);
-  accent-color: var(--ink);
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -202,7 +201,11 @@ label[for] { display: block; }
 #symptoms label:hover { background: var(--raised); }
 #symptoms label:has(:checked) { background: var(--raised); font-weight: 600; }
 #symptoms label:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: -2px; }
-#symptoms input { flex: none; margin: 0; width: 16px; height: 16px; outline: none; }
+#symptoms input {
+  appearance: none; flex: none; margin: 0; width: 16px; height: 16px; outline: none;
+  border: 1.5px solid var(--control); border-radius: 50%; background: var(--page);
+}
+#symptoms input:checked { border: 5px solid var(--ink); }
 #answer:has(li, #cause:not(:empty)) { padding: 14px 12px 20px; }
 #symptoms #answer { background: var(--raised); }
 #cause:not(:empty) { font-weight: 600; margin-bottom: 12px; }
@@ -214,8 +217,7 @@ input[type="text"], textarea {
 ::placeholder { color: var(--muted); opacity: 1; }
 textarea { font: 12px/18px "Cascadia Mono", Consolas, Menlo, monospace; resize: vertical; }
 
-#key-test { margin-bottom: 40px; }
-main > details { margin-top: 0; }
+#extra { margin-top: 40px; }
 main > details > summary { font: 600 16px/20px var(--din); }
 main > details:last-of-type { border-bottom: 1px solid var(--line); }
 #optional { color: var(--muted); }
