@@ -272,4 +272,6 @@ The Chrome Web Store fee is a small paid account beyond the two the doc allows. 
 - With one try left, the app turns off the optional key test. After a key test, the old count is hidden until the next check.
 - The scan still never asks for, receives or sends a PIN.
 
-**Open.** Confirm on a real CAC that the count is correct and stays the same after repeated checks.
+**Checked on hardware (2026-12-22).** One real CAC on Windows reported 3 tries left. The count stayed at 3 through 7 scans and 4 checks in the app window.
+
+**Open.** The count has not been seen to go down after a wrong PIN, and only one card and reader were tested.
