@@ -13,60 +13,60 @@
         "url": "index.html?s=ready&y=0",
         "x": 0,
         "y": 30,
-        "width": 660,
+        "width": 760,
         "height": 780
       },
       {
         "label": "readymid",
         "title": "readymid",
-        "url": "index.html?s=ready&y=560",
+        "url": "index.html?s=ready&y=420",
+        "x": 30,
+        "y": 55,
+        "width": 760,
+        "height": 780
+      },
+      {
+        "label": "roots",
+        "title": "roots",
+        "url": "index.html?s=roots&y=0",
         "x": 60,
-        "y": 60,
-        "width": 660,
+        "y": 80,
+        "width": 760,
         "height": 780
       },
       {
-        "label": "readyend",
-        "title": "readyend",
-        "url": "index.html?s=ready&y=9999",
-        "x": 120,
-        "y": 90,
-        "width": 660,
-        "height": 780
-      },
-      {
-        "label": "failedend",
-        "title": "failedend",
-        "url": "index.html?s=failed&y=9999",
-        "x": 180,
-        "y": 120,
-        "width": 660,
+        "label": "failedmid",
+        "title": "failedmid",
+        "url": "index.html?s=failed&y=700",
+        "x": 90,
+        "y": 105,
+        "width": 760,
         "height": 780
       },
       {
         "label": "narrow",
         "title": "narrow",
         "url": "index.html?s=ready&y=0",
-        "x": 900,
+        "x": 880,
         "y": 30,
+        "width": 380,
+        "height": 700
+      },
+      {
+        "label": "narrownocard",
+        "title": "narrownocard",
+        "url": "index.html?s=nocard&y=0",
+        "x": 910,
+        "y": 55,
         "width": 380,
         "height": 700
       },
       {
         "label": "narrowmid",
         "title": "narrowmid",
-        "url": "index.html?s=ready&y=700",
-        "x": 930,
-        "y": 60,
-        "width": 380,
-        "height": 700
-      },
-      {
-        "label": "narrowend",
-        "title": "narrowend",
-        "url": "index.html?s=failed&y=9999",
-        "x": 960,
-        "y": 90,
+        "url": "index.html?s=failed&y=800",
+        "x": 940,
+        "y": 80,
         "width": 380,
         "height": 700
       }
