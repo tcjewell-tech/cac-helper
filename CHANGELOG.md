@@ -39,11 +39,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Security
 - The UI is built from DOM nodes and `textContent` instead of `innerHTML`, so backend strings (reader and profile names, paths, tool errors) can never become markup (P2.9). This replaces the earlier escaping.
 - Strict Content Security Policy instead of none.
-- `register_nss` refuses any module path other than the one `detect_middleware` validated.
+- Removed privileged certificate import, `modutil` registration, and third-party PKCS#11 DLL loading.
 
 ### Fixed
 - The disclaimer no longer says the app fetches certs and drivers. It doesn't; it points to DISA and vendor sources (P2.9).
-- `CardPresent` shows a warning badge and "A card is responding." instead of "Card readable." until P2.1 can tell a CAC from a SIM reader (VER-025).
+- Reader detection now filters SIM/notification readers and distinguishes PIV, legacy, busy, and unreadable card states instead of treating any responding card as ready (VER-025).
 - Hint and path text contrast: `#888` → `#767676` (4.54:1 on white).
 - Button and input border contrast: `#ccc` → `#8f8f8f` (3.2:1 on white).
 
