@@ -27,6 +27,8 @@ jobs:
           npx --yes @tauri-apps/cli@2.13.1 build --bundles app,dmg -- --locked
           ls -l src-tauri/target/release/bundle/*
           cp -R src-tauri/target/release/bundle/macos/cac-helper.app /tmp/
+          plutil -extract LSMinimumSystemVersion raw /tmp/cac-helper.app/Contents/Info.plist | sed 's/^/INFO-PLIST-MINIMUM /'
+          otool -l /tmp/cac-helper.app/Contents/MacOS/cac-helper | grep -A4 LC_BUILD_VERSION | sed 's/^/BINARY /'
       - name: Build the sample data app
         run: |
           cp -R src sample
