@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "cac-helper",
+  "productName": "CAC Helper",
   "version": "0.1.0",
   "identifier": "io.github.tcjewelltech.cachelper",
   "build": {
@@ -25,6 +25,7 @@
   },
   "bundle": {
     "active": true,
+    "publisher": "tcjewell-tech",
     "targets": ["nsis", "dmg"],
     "macOS": {
       "minimumSystemVersion": "12.4"

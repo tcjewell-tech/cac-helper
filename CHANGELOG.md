@@ -32,6 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Replace the list box for a failed sign-in with a list of answers. The steps open under the answer that you select.
 - Keep the last results on screen during a new check. An automatic check changes the page only when it finds something new.
 - Number the steps and put the thumbprint in its own box.
+- Show the installed app as **CAC Helper** from tcjewell-tech. It was "cac-helper" from "github".
 - Set macOS 12.4 as the minimum. An older Mac can't show the window correctly.
 - Say "computer" instead of "PC" in the app, because the text also shows on a Mac.
 - Improve the dark theme, the narrow layout, the high contrast mode and the contrast of borders and text.
