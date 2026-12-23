@@ -171,7 +171,7 @@ test("a driver problem is named instead of asking for a reader that is already c
 test("a reader that doesn’t see the card gets steps", () => {
   const empty = n => fixture({}, { reader: { outcome: "ReaderReadyNoCard", readers: Array(n).fill({ name: "R", outcome: "ReaderReadyNoCard" }) } });
   assert.match(guide(empty(1)).checks[0].steps[0], /gold chip/);
-  assert.match(guide(empty(2)).checks[0].steps[0], /This PC has 2 readers/);
+  assert.match(guide(empty(2)).checks[0].steps[0], /This computer has 2 readers/);
   assert.deepEqual(guide(fixture()).checks[0].steps, []);
 });
 
@@ -237,10 +237,10 @@ test("a card without a sign-in certificate says so and offers the ID card office
 test("the issuer path names the missing link", () => {
   const path = (chain, issuers) => guide(fixture({ chain, issuers })).checks[1].path;
   assert.deepEqual(path("Complete", ["DOD ID CA-72", "DoD Root CA 3"]), ["Your certificate", "DOD ID CA-72", "DoD Root CA 3 (trusted DoD root)"]);
-  assert.deepEqual(path("IssuerMissing", ["DOD ID CA-72"]), ["Your certificate", "DOD ID CA-72 (not on this PC)"]);
+  assert.deepEqual(path("IssuerMissing", ["DOD ID CA-72"]), ["Your certificate", "DOD ID CA-72 (not on this computer)"]);
   assert.deepEqual(path("Unknown", []), []);
-  assert.equal(guide(fixture({ chain: "IssuerMissing", issuers: ["DOD ID CA-72"] })).notes[0][0], "DOD ID CA-72 isn’t on this PC");
-  assert.equal(guide(fixture({ chain: "IssuerMissing", issuers: ["Another authority"] })).notes[0][0], "An issuing certificate isn’t on this PC");
+  assert.equal(guide(fixture({ chain: "IssuerMissing", issuers: ["DOD ID CA-72"] })).notes[0][0], "DOD ID CA-72 isn’t on this computer");
+  assert.equal(guide(fixture({ chain: "IssuerMissing", issuers: ["Another authority"] })).notes[0][0], "An issuing certificate isn’t on this computer");
 });
 
 test("pasted errors map to their own cause", () => {

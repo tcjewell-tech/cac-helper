@@ -27,7 +27,7 @@ pub fn confirm(owner: HWND) -> Result<(), Outcome> {
     let response = unsafe {
         MessageBoxW(
             owner,
-            w!("Use your CAC authentication key for one local test?\n\nWindows will sign a random test value and CAC Helper will verify it on this PC. Nothing is sent to a website.\n\nIf prompted, enter your PIN only in Windows Security. Cancel if you are unsure of your PIN."),
+            w!("Use your CAC authentication key for one local test?\n\nWindows will sign a random test value and CAC Helper will verify it on this computer. Nothing is sent to a website.\n\nIf prompted, enter your PIN only in Windows Security. Cancel if you are unsure of your PIN."),
             w!("CAC Helper — Confirm authentication test"),
             MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONQUESTION,
         )

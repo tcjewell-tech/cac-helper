@@ -1,6 +1,6 @@
 // Remembers the setup from the last sign-in that the user confirmed, so a
 // later failure can show what changed. Status codes and versions only: no
-// names, card numbers, serial numbers or PINs. It stays on this PC.
+// names, card numbers, serial numbers or PINs. It stays on this computer.
 import { CHAINS, LOCATIONS, SERVICE_LABELS, SERVICE_STATES, authTitle, selectedCard } from "./guide.js";
 
 const KEY = "last-sign-in";

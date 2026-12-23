@@ -15,7 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Show who issued the card certificate, up to the DoD root, and name the certificate that is missing.
 - Find a connected USB reader that has a driver problem and explain its Device Manager code. Give steps when a reader doesn't see the card.
 - Explain a pasted browser or Windows error message. The text is not stored or added to the report.
-- Save the check results after a confirmed sign-in and show what changed since then. Data stays on the PC and can be deleted with **Forget this sign-in**.
+- Save the check results after a confirmed sign-in and show what changed since then. Data stays on the computer and can be deleted with **Forget this sign-in**.
 - Add steps for failed sign-in, PDF signing and encrypted email. Link to milConnect and the ID card office site.
 - Check service states, certificate expiry, expired DoD certificates, the Firefox version and policies, and the default browser.
 - Check again when a reader or card changes, and wait for Windows to copy the certificate.
@@ -32,6 +32,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Replace the list box for a failed sign-in with a list of answers. The steps open under the answer that you select.
 - Keep the last results on screen during a new check. An automatic check changes the page only when it finds something new.
 - Number the steps and put the thumbprint in its own box.
+- Set macOS 12.4 as the minimum. An older Mac can't show the window correctly.
+- Say "computer" instead of "PC" in the app, because the text also shows on a Mac.
 - Improve the dark theme, the narrow layout, the high contrast mode and the contrast of borders and text.
 
 ### Local Windows build
