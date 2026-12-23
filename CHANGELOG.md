@@ -11,11 +11,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Guidance from user reviews and common CAC problems
 - List the four certificates on the card by purpose, with days left and issuer. Mark the one for website sign-in and say how to find it in the browser's list.
-- Show the PIN tries left without using a try. Warn when one try is left and turn off the optional key test (ADR-008).
+- Show the PIN tries left without using a try. When one try is left, make that the main message and turn off the optional key test (ADR-008). After a failed sign-in or a canceled key test, ask for a new check instead of showing the old count.
 - Show who issued the card certificate, up to the DoD root, and name the certificate that is missing.
 - Find a connected USB reader that has a driver problem and explain its Device Manager code. Give steps when a reader doesn't see the card.
 - Explain a pasted browser or Windows error message. The text is not stored or added to the report.
-- Save the check results after a confirmed sign-in and show what changed since then. Data stays on the PC and can be deleted with **Forget**.
+- Save the check results after a confirmed sign-in and show what changed since then. Data stays on the PC and can be deleted with **Forget this sign-in**.
 - Add steps for failed sign-in, PDF signing and encrypted email. Link to milConnect and the ID card office site.
 - Check service states, certificate expiry, expired DoD certificates, the Firefox version and policies, and the default browser.
 - Check again when a reader or card changes, and wait for Windows to copy the certificate.
@@ -24,9 +24,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Run all UI tests in CI.
 
 ### Visual design
-- Draw the card in the top panel. Its four chip contacts are the four setup checks, and each one turns gold when its check passes.
-- Keep passed checks quiet and give color only to problems. Number the steps and put the thumbprint in its own box.
-- Improve the dark theme, the narrow layout and the contrast of borders and text.
+- Make the top of the window a close view of the CAC in the reader. The four checks are the contacts of the gold chip, and **Check again** is its center. A contact turns gold when its check passes and stays dark where there is a problem. Select a contact to see its details.
+- Join the chip to the steps with one path. The path is gold as far as you have come. Select the number of a fix step when you finish it. A new check keeps your place.
+- Put the button for a step directly under that step.
+- Print the certificate time left and the PIN tries left on the card, with the time of the check.
+- Put sign-in in three steps: open a site, choose the certificate, then enter the PIN. The issuer is in large text, because the browser's list shows the issuer.
+- Replace the list box for a failed sign-in with a list of answers. The steps open under the answer that you select.
+- Keep the last results on screen during a new check. An automatic check changes the page only when it finds something new.
+- Number the steps and put the thumbprint in its own box.
+- Improve the dark theme, the narrow layout, the high contrast mode and the contrast of borders and text.
 
 ### Local Windows build
 - Added middleware readiness based on the live card's Windows key provider and an optional, user-confirmed local authentication test. Windows handles PIN prompts and signs a fresh random challenge. CAC Helper verifies the signature locally.

@@ -73,8 +73,12 @@ test("root steps add DoD Root CA 6 first only when it isn’t trusted yet", () =
   const installRoot = steps(0, "Missing");
   assert.equal(installRoot.length, 3);
   assert.match(installRoot[1], /Online Update.*Install Certificates/);
+  // main.js puts the button under the steps with these words.
+  assert.match(installRoot[0], /DISA’s download page/);
+  assert.match(installRoot[2], /Select Check again in CAC Helper/);
   for (const location of ["Missing", "IntermediateOnly"]) {
     const all = steps(2, location);
+    assert.match(all[0], /DISA’s download page/);
     assert.match(all[4], /D37ECF61 C0B4ED88 681EF363 0C4E2FC7 87B37AEF/);
     assert.deepEqual(all.slice(-3), installRoot);
   }
@@ -85,7 +89,11 @@ test("root steps add DoD Root CA 6 first only when it isn’t trusted yet", () =
 test("keychain presence alone is not a trust decision on Mac", () => {
   const data = fixture("ManualCheck", "SystemKeychain");
   data.platform = "macos";
+  data.reader.readers[0].pin_tries = 1;
   const model = guide(data);
+  // A Mac also reads the PIN count, so the warning must show there too.
+  assert.match(model.pin, /wrong PIN now blocks/);
+  assert.deepEqual(model.printed, [["PIN tries left", "1"]]);
   assert.equal(model.ready, false);
   assert.equal(model.checks[2].result[0], "wait");
   assert.equal(model.checks[2].tools, false);
@@ -131,7 +139,7 @@ test("test results remain separate from browser success and DoD trust", () => {
   assert.equal(verified.next, "Try signing in");
   assert.equal(verified.canTest, false);
   assert.equal(guide(fixture("Matched", "Missing"), "Verified").ready, false);
-  assert.equal(guide(input, "Cancelled").canTest, true);
+  assert.equal(guide(input, "Cancelled").canTest, false);
   assert.equal(guide(input, "Cancelled").test[0], "wait");
   for (const result of ["PinBlocked", "PinRejected", "VerificationFailed", "ProviderFailed",
     "CheckAgain", "Busy", "Unavailable", "unknown"]) {

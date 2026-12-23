@@ -9,99 +9,125 @@
   <script type="module" src="main.js"></script>
 </head>
 <body>
-  <main>
-    <header>
-      <span class="mark" aria-hidden="true"></span>
-      <h1>CAC Helper</h1>
-      <button id="refresh" type="button">Check again</button>
-    </header>
-    <section class="summary" aria-live="polite" aria-atomic="true">
-      <div class="next-title">
-        <p id="eyebrow">Local checks</p>
-        <h2 id="next">Checking your setup…</h2>
-      </div>
-      <p id="hint">You won’t need your PIN for these checks.</p>
-      <svg id="card-art" class="checking" viewBox="0 0 176 112" aria-hidden="true">
-        <rect class="plastic" x="1" y="1" width="174" height="110" rx="10"/>
-        <path class="print" d="M104 40h52M104 52h36M104 64h44"/>
-        <path class="pad" d="M28 32h23v21a8 8 0 0 0-5 3H20V40a8 8 0 0 1 8-8z"/>
-        <path class="pad" d="M55 32h23a8 8 0 0 1 8 8v16H60a8 8 0 0 0-5-3z"/>
-        <path class="pad" d="M20 60h26a8 8 0 0 0 5 3v21H28a8 8 0 0 1-8-8z"/>
-        <path class="pad" d="M60 60h26v16a8 8 0 0 1-8 8H55V63a8 8 0 0 0 5-3z"/>
+  <main id="app" data-card="unknown" class="checking">
+    <!-- The reader: the card slides in behind the chip. Each contact of the chip is one check. -->
+    <header id="reader">
+      <svg id="traces" aria-hidden="true">
+        <g><path class="rest"/><path class="lit" pathLength="1"/></g>
+        <g><path class="rest"/><path class="lit" pathLength="1"/></g>
+        <g><path class="rest"/><path class="lit" pathLength="1"/></g>
+        <g><path class="rest"/><path class="lit" pathLength="1"/></g>
       </svg>
-    </section>
-    <section aria-labelledby="check-heading">
-      <div class="section-heading">
-        <h2 id="check-heading">Setup checks</h2>
-        <span id="checked"></span>
+      <div id="card" aria-hidden="true">
+        <svg id="print">
+          <linearGradient id="iris" gradientUnits="userSpaceOnUse" x1="-420" y1="-260" x2="420" y2="260">
+            <stop class="sea" offset=".15"/><stop class="leaf" offset=".5"/><stop class="sand" offset=".85"/>
+          </linearGradient>
+          <path id="rosette" stroke="url(#iris)"/>
+        </svg>
       </div>
-      <div id="checks"></div>
+      <div id="message">
+        <section id="status" aria-live="polite" aria-atomic="true">
+          <h1 id="next">Checking your setup…</h1>
+          <p id="hint">You won’t need your PIN for these checks.</p>
+        </section>
+        <button id="card-office" type="button" hidden>Find an ID card office</button>
+        <p id="checked"></p>
+        <dl id="printed"></dl>
+      </div>
+      <div id="chip" role="group" aria-label="Setup checks">
+        <div id="checks"></div>
+        <button id="refresh" type="button">Check again</button>
+      </div>
+    </header>
+
+    <!-- The path from the chip through each step. It turns gold as far as the user has come. -->
+    <div id="rail" aria-hidden="true"><i></i></div>
+
+    <section id="detail" hidden aria-labelledby="detail-heading">
+      <h2 id="detail-heading"></h2>
+      <div id="detail-body"></div>
     </section>
+
     <section id="notes" hidden aria-labelledby="notes-heading">
       <h2 id="notes-heading">Good to know</h2>
       <ul id="note-list"></ul>
     </section>
-    <section id="card" hidden aria-labelledby="card-heading">
-      <h2 id="card-heading">Your card</h2>
-      <p id="pin"></p>
-      <p id="tip"></p>
-      <ul id="cert-list"></ul>
-    </section>
-    <section id="history" hidden aria-labelledby="history-heading">
-      <div class="section-heading">
-        <h2 id="history-heading">Since your last sign-in</h2>
-        <button id="forget" type="button">Forget</button>
+
+    <section id="sign-in" hidden aria-labelledby="signin-heading">
+      <h2 id="signin-heading">Try your CAC</h2>
+      <ol class="path">
+        <li class="node">
+          <h3>Open a site</h3>
+          <p id="open-site"></p>
+          <div class="actions">
+            <button class="primary" id="login" type="button">Open DoD Cyber Exchange</button>
+            <button id="milconnect" type="button">Open milConnect</button>
+          </div>
+        </li>
+        <li class="node">
+          <h3>Choose your certificate</h3>
+          <p id="tip"></p>
+          <div id="pick" hidden></div>
+          <details id="others" class="facts" hidden>
+            <summary>Other certificates on your card</summary>
+            <ul id="cert-list"></ul>
+          </details>
+        </li>
+        <li class="node">
+          <h3>Enter your PIN</h3>
+          <p>Type it only in the system smart card prompt.</p>
+          <p id="pin"></p>
+        </li>
+      </ol>
+      <div id="outcome" class="node" role="group" aria-labelledby="outcome-label">
+        <h2 id="outcome-label">Did the sign-in work?</h2>
+        <div class="actions">
+          <button id="success" type="button">It worked</button>
+          <button id="failure" type="button">It failed</button>
+        </div>
+        <p id="feedback" role="status"></p>
       </div>
+      <div id="trouble" hidden>
+        <fieldset id="symptoms">
+          <legend>What happened when you signed in?</legend>
+        </fieldset>
+        <div id="paste">
+          <label for="error-text">Or paste the error message</label>
+          <input id="error-text" type="text" maxlength="2000" autocomplete="off" spellcheck="false" placeholder="Example: ERR_BAD_SSL_CLIENT_AUTH_CERT">
+        </div>
+        <div id="answer" aria-live="polite">
+          <p id="cause"></p>
+          <ol id="steps" class="steps"></ol>
+        </div>
+        <div class="actions">
+          <button id="help" type="button">DoD PKI help</button>
+          <button id="office" type="button">Find an ID card office</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="history" hidden aria-labelledby="history-heading">
+      <h2 id="history-heading">Since your last sign-in</h2>
       <p id="history-text"></p>
       <ul id="change-list"></ul>
+      <button id="forget" type="button">Forget this sign-in</button>
     </section>
+
     <section id="key-test" hidden aria-labelledby="test-heading">
-      <div class="section-heading">
-        <h2 id="test-heading">Local authentication test</h2>
-        <span>Optional</span>
-      </div>
+      <h2 id="test-heading">Local authentication test <small>Optional</small></h2>
       <p id="test-hint"></p>
       <button id="test-btn" type="button" hidden>Test authentication</button>
       <div id="test-result" role="status" aria-live="polite"></div>
     </section>
-    <section id="sign-in" hidden aria-labelledby="signin-heading">
-      <h2 id="signin-heading">Try your CAC</h2>
-      <ol id="instructions"></ol>
-      <div class="actions">
-        <button class="primary" id="login" type="button">Open DoD Cyber Exchange ↗</button>
-        <button id="milconnect" type="button">Open milConnect ↗</button>
-      </div>
-      <div class="outcome" role="group" aria-labelledby="outcome-label">
-        <span id="outcome-label">Did the sign-in work?</span>
-        <button id="success" type="button">It worked</button>
-        <button id="failure" type="button">It failed</button>
-      </div>
-      <p id="feedback" role="status"></p>
-      <div id="trouble" hidden>
-        <label for="symptom">What happened when you signed in?</label>
-        <select id="symptom">
-          <option value="">Choose what you saw</option>
-        </select>
-        <label for="error-text">Or paste the error message</label>
-        <input id="error-text" type="text" maxlength="2000" autocomplete="off" spellcheck="false" placeholder="Example: ERR_BAD_SSL_CLIENT_AUTH_CERT">
-        <div aria-live="polite">
-          <p id="cause"></p>
-          <ol id="steps"></ol>
-        </div>
-        <div class="actions">
-          <button id="help" type="button">DoD PKI help ↗</button>
-          <button id="office" type="button">Find an ID card office ↗</button>
-        </div>
-      </div>
-    </section>
-    <div class="more">
+
     <details id="extra" hidden>
       <summary>Firefox details</summary>
-      <div id="optional"></div>
+      <div id="optional" class="body"></div>
     </details>
     <details id="support" hidden>
       <summary>Support report</summary>
-      <div class="support-body">
+      <div class="body">
         <label for="report">Copy this text for your support desk. It has no names, card numbers or PINs.</label>
         <textarea id="report" readonly rows="12" spellcheck="false"></textarea>
         <div class="actions">
@@ -110,7 +136,6 @@
         </div>
       </div>
     </details>
-    </div>
     <p id="link-error" role="alert"></p>
     <footer>Unofficial tool. Not endorsed by DoD. Checks run locally. CAC Helper never receives your PIN or changes certificates. When you select It worked, it saves the check results on this PC.</footer>
   </main>
