@@ -27,7 +27,7 @@ const AUTH = {
 
 export const LOCATIONS = {
   Account: "Your account",
-  Machine: "This PC",
+  Machine: "This computer",
   Blocked: "Explicitly blocked",
   NotCurrent: "Outside validity dates",
   IntermediateOnly: "In intermediate store only",
@@ -52,8 +52,8 @@ export const SERVICE_STATES = {
 
 export const CHAINS = {
   Complete: "Complete, ends at a DoD root",
-  IssuerMissing: "Issuing certificate not on this PC",
-  RootNotTrusted: "Root not trusted on this PC",
+  IssuerMissing: "Issuing certificate not on this computer",
+  RootNotTrusted: "Root not trusted on this computer",
   OtherRoot: "Ends at a different root",
   NotCurrent: "A certificate is outside its dates",
   Blocked: "Explicitly blocked",
@@ -70,7 +70,7 @@ const PURPOSES = {
 // Microsoft’s Device Manager error messages. 0 means no problem.
 const DRIVER_PROBLEMS = {
   10: "Windows couldn’t start the reader. In Device Manager, right-click the reader and select Update driver.",
-  14: "Restart this PC to finish the reader setup.",
+  14: "Restart this computer to finish the reader setup.",
   22: "The reader is turned off. In Device Manager, right-click the reader and select Enable device.",
   28: "No driver is installed for the reader. Run Windows Update, or get the driver from the reader maker’s website.",
   31: "Windows couldn’t load the reader driver. In Device Manager, right-click the reader and select Update driver.",
@@ -83,7 +83,7 @@ const CARD_STEPS = [
   "Check the direction. The gold chip goes into the reader first. Some readers need the chip to face down.",
   "Push the card in until it stops, then wait 10 seconds.",
   "Wipe the gold chip with a soft, dry cloth.",
-  "Connect the reader directly to the PC, not through a hub or monitor.",
+  "Connect the reader directly to the computer, not through a hub or monitor.",
   "Try the card in another reader. If it fails there too, contact your ID card office.",
 ];
 
@@ -92,7 +92,7 @@ export const CHECKS = ["Reader and card", "PIV authentication", "DoD root certif
 
 const EXPIRY_NOTICE_DAYS = 30;
 
-const enableService = label => "Open the Services app, double-click " + label + ", set Startup type to Manual and select Apply. Then reconnect the reader. On a managed PC, ask your support desk.";
+const enableService = label => "Open the Services app, double-click " + label + ", set Startup type to Manual and select Apply. Then reconnect the reader. On a managed computer, ask your support desk.";
 
 function daysText(days) {
   if (days < 0) return "Expired";
@@ -144,17 +144,17 @@ function notesFor(data, selected) {
   }
   if (selected?.chain === "IssuerMissing") {
     const missing = selected.issuers?.at(-1);
-    notes.push([missing?.toLowerCase().startsWith("dod ") ? missing + " isn’t on this PC" : "An issuing certificate isn’t on this PC", "It’s part of your certificate chain. Windows can often download it during sign-in. If sign-in fails, DISA’s InstallRoot can add it. In InstallRoot, select Online Update first, then Install Certificates."]);
+    notes.push([missing?.toLowerCase().startsWith("dod ") ? missing + " isn’t on this computer" : "An issuing certificate isn’t on this computer", "It’s part of your certificate chain. Windows can often download it during sign-in. If sign-in fails, DISA’s InstallRoot can add it. In InstallRoot, select Online Update first, then Install Certificates."]);
   }
   if (selected?.chain === "OtherRoot") {
-    notes.push(["Your certificate chain ends at a different root", "A cross-certificate can cause this. If a site rejects your CAC, ask your support desk to review the DoD certificates on this PC."]);
+    notes.push(["Your certificate chain ends at a different root", "A cross-certificate can cause this. If a site rejects your CAC, ask your support desk to review the DoD certificates on this computer."]);
   }
   if (selected?.chain === "NotCurrent" && days >= 0) {
-    notes.push(["A certificate in the issuer chain is outside its dates", "Check the date and time on this PC. If they’re correct, ask your support desk about the DoD intermediate certificates."]);
+    notes.push(["A certificate in the issuer chain is outside its dates", "Check the date and time on this computer. If they’re correct, ask your support desk about the DoD intermediate certificates."]);
   }
   const expired = data.expired_certificates;
   if (expired && selected?.authentication !== "NotCurrent") {
-    notes.push([expired === 1 ? "1 expired DoD certificate is still on this PC" : expired + " expired DoD certificates are still on this PC",
+    notes.push([expired === 1 ? "1 expired DoD certificate is still on this computer" : expired + " expired DoD certificates are still on this computer",
       "They can appear in the sign-in list. Choose a certificate with a current date. Ask your support desk before you delete any, because an old encryption certificate may be needed to read old email."]);
   }
   if (data.system?.default_browser === "Firefox") {
@@ -167,7 +167,7 @@ function notesFor(data, selected) {
 function deviceProblem(codes, outcome) {
   if (!codes?.length || !["PcscServiceUnavailable", "NoReaderFound"].includes(outcome)) return null;
   if (codes.includes(0)) {
-    return ["warn", "The reader is connected but not ready", "Windows sees the reader on USB, but the Smart Card service doesn’t. Unplug the reader, wait a few seconds and plug it in again. If this continues, restart the PC."];
+    return ["warn", "The reader is connected but not ready", "Windows sees the reader on USB, but the Smart Card service doesn’t. Unplug the reader, wait a few seconds and plug it in again. If this continues, restart the computer."];
   }
   return ["warn", "The reader has a driver problem", (DRIVER_PROBLEMS[codes[0]] || "In Device Manager, open the reader and read its Device status.") + " Device Manager calls this Code " + codes[0] + "."];
 }
@@ -176,18 +176,18 @@ function readerSteps(data) {
   const { outcome, readers } = data.reader;
   if (["PcscServiceUnavailable", "NoReaderFound"].includes(outcome) && data.usb_readers?.length === 0) {
     return ["Windows doesn’t see a smart card reader on USB. Try a different port, then a different cable if the reader has one.",
-      "Connect the reader directly to the PC, not through a hub or monitor.",
-      "Try the reader on another PC. If it isn’t found there, the reader may be faulty."];
+      "Connect the reader directly to the computer, not through a hub or monitor.",
+      "Try the reader on another computer. If it isn’t found there, the reader may be faulty."];
   }
   if (!["ReaderReadyNoCard", "CardUnreadable", "CardNotRecognized"].includes(outcome)) return [];
   return readers.length > 1
-    ? ["This PC has " + readers.length + " readers. Check that the card is in the one that you want to use.", ...CARD_STEPS]
+    ? ["This computer has " + readers.length + " readers. Check that the card is in the one that you want to use.", ...CARD_STEPS]
     : CARD_STEPS;
 }
 
 function issuerPath(card) {
   if (!card?.issuers?.length) return [];
-  const end = { Complete: "trusted DoD root", IssuerMissing: "not on this PC", RootNotTrusted: "not trusted on this PC", OtherRoot: "trusted, but not an expected DoD root" }[card.chain];
+  const end = { Complete: "trusted DoD root", IssuerMissing: "not on this computer", RootNotTrusted: "not trusted on this computer", OtherRoot: "trusted, but not an expected DoD root" }[card.chain];
   return ["Your certificate", ...card.issuers.map((name, i) => i === card.issuers.length - 1 && end ? name + " (" + end + ")" : name)];
 }
 
@@ -237,9 +237,9 @@ export function readerTitle(outcome) {
 }
 
 // InstallRoot’s built-in list is older than DoD Root CA 6, and its update server
-// needs that root. So a PC without it can’t update InstallRoot (ADR-009).
+// needs that root. So a computer without it can’t update InstallRoot (ADR-009).
 const ADD_ROOT_6 = [
-  "InstallRoot can’t update itself until this PC trusts DoD Root CA 6, so add that root first. On DISA’s download page, get “PKI CA Certificate Bundles: PKCS#7 for DoD PKI Only”.",
+  "InstallRoot can’t update itself until this computer trusts DoD Root CA 6, so add that root first. On DISA’s download page, get “PKI CA Certificate Bundles: PKCS#7 for DoD PKI Only”.",
   "Extract the ZIP file. Open the file with DoD_Root_CA_6 in its name, then open the folders in that window until you see the certificates.",
   "Open DoD Root CA 6. Select Install Certificate, keep Current User and select Next.",
   "Select “Place all certificates in the following store”, then Browse. Choose Trusted Root Certification Authorities, then select OK, Next and Finish.",
@@ -278,7 +278,7 @@ function rootCheck(trust, windows, chain) {
   } else if (!windows) {
     result = ["wait", "Found, but confirm the trust", "Confirm trust settings in Keychain Access. This check only verifies presence."];
   } else if (["RootNotTrusted", "Unknown"].includes(chain)) {
-    result = ["warn", "Your certificate chain isn’t confirmed", "The three DoD roots are present, but Windows couldn’t confirm the chain from your CAC certificate to a trusted root. Ask your support desk to review the DoD certificates on this PC."];
+    result = ["warn", "Your certificate chain isn’t confirmed", "The three DoD roots are present, but Windows couldn’t confirm the chain from your CAC certificate to a trusted root. Ask your support desk to review the DoD certificates on this computer."];
   } else {
     result = ["pass", "All three DoD roots found", "The fingerprints and validity dates match. Each website still needs a valid certificate chain."];
   }
@@ -290,7 +290,7 @@ function rootCheck(trust, windows, chain) {
 }
 
 const TEST_RESULTS = {
-  Verified: ["pass", "Authentication key verified", "You don’t need additional middleware for standard CAC sign-in on this PC. Windows used your CAC to sign the test, and the signature matched your authentication certificate."],
+  Verified: ["pass", "Authentication key verified", "You don’t need additional middleware for standard CAC sign-in on this computer. Windows used your CAC to sign the test, and the signature matched your authentication certificate."],
   Cancelled: ["wait", "Test canceled", "No result was recorded. You can still try a browser sign-in. To run the test again, select Check again first."],
   Busy: ["wait", "Another check is running", "Wait for that check to finish, then select Check again."],
   CheckAgain: ["wait", "Recheck the card", "The previous match could not be confirmed. Leave one PIV card inserted and select Check again."],
@@ -356,7 +356,7 @@ export function guide(data, testResult = null) {
   let [layer, problem] = serviceProblem(services, outcome, outcome === "PivCard" ? selected?.authentication : null);
   if (!layer && device) [layer, problem] = ["reader", device];
   const auth = testResult === "CheckAgain" ? AUTH.Waiting
-    : expired(selected) ? ["warn", "This CAC certificate has expired", "Contact your ID card office. First check that the date on this PC is correct."]
+    : expired(selected) ? ["warn", "This CAC certificate has expired", "Contact your ID card office. First check that the date on this computer is correct."]
     : selected?.pin_tries === 0 ? TEST_RESULTS.PinBlocked
     : layer === "auth" ? problem
     : outcome === "PivCard" ? AUTH[selected?.authentication] || AUTH.CertificateUnreadable : AUTH.Waiting;

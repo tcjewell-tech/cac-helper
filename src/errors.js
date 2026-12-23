@@ -6,7 +6,7 @@
 const REOPEN = "Close every browser window. Take the card out, put it back in, wait 10 seconds and open the site again.";
 const PICK = "In the certificate list, choose the PIV Authentication certificate.";
 const KEY_TEST = "Run the local authentication test above. If it passes, your card and driver work, so contact the site’s support desk.";
-const SCANNING = "Look in your security software for web or encrypted connection scanning. It can block CAC sign-in. Add an exception for the site. On a managed PC, ask your support desk.";
+const SCANNING = "Look in your security software for web or encrypted connection scanning. It can block CAC sign-in. Add an exception for the site. On a managed computer, ask your support desk.";
 const NETWORK = "Some DoD sites open only from a government network or an approved VPN. Ask the site’s support desk.";
 
 const ERRORS = [
@@ -26,7 +26,7 @@ const ERRORS = [
     match: /\b403\.17\b|SSL_ERROR_EXPIRED_CERT_ALERT/i,
     title: "The site says that your certificate has expired",
     office: true,
-    steps: ["Check the date and time on this PC.", "In the certificate list, choose a certificate with a current date.", "If your CAC certificate has expired, contact your ID card office."],
+    steps: ["Check the date and time on this computer.", "In the certificate list, choose a certificate with a current date.", "If your CAC certificate has expired, contact your ID card office."],
   },
   {
     match: /\b403\.16\b|SSL_ERROR_(UNKNOWN_CA_ALERT|BAD_CERT_ALERT|CERTIFICATE_UNKNOWN_ALERT)/i,
@@ -46,14 +46,14 @@ const ERRORS = [
   },
   {
     match: /CERT_AUTHORITY_INVALID|SEC_ERROR_UNKNOWN_ISSUER/i,
-    title: "This PC doesn’t trust the website’s certificate",
+    title: "This computer doesn’t trust the website’s certificate",
     setup: true,
     steps: ["Don’t continue past the warning. Check the site address for errors.", "If the site address is correct, check that the DoD root certificates check above has passed.", "If the check has passed, contact the site’s support desk."],
   },
   {
     match: /CERT_DATE_INVALID|SEC_ERROR_EXPIRED_(ISSUER_)?CERTIFICATE/i,
-    title: "A date is wrong on this PC or on the website",
-    steps: ["Don’t continue past the warning.", "Check the date, time and time zone on this PC.", "If they’re correct, the website’s certificate may have expired. Contact its support desk."],
+    title: "A date is wrong on this computer or on the website",
+    steps: ["Don’t continue past the warning.", "Check the date, time and time zone on this computer.", "If they’re correct, the website’s certificate may have expired. Contact its support desk."],
   },
   {
     match: /CERT_COMMON_NAME_INVALID|SSL_ERROR_BAD_CERT_DOMAIN/i,
@@ -67,7 +67,7 @@ const ERRORS = [
   },
   {
     match: /NAME_NOT_RESOLVED|DNS_PROBE|INET_E_RESOURCE_NOT_FOUND|SERVER NOT FOUND/i,
-    title: "This PC couldn’t find the website",
+    title: "This computer couldn’t find the website",
     steps: ["Check the site address and check that another website opens.", NETWORK],
   },
   {

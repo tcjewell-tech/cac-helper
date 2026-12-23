@@ -1,5 +1,5 @@
 // Steps for a failed browser sign-in. Each list uses the last scan, so advice
-// that this PC has already ruled out is not repeated.
+// that this computer has already ruled out is not repeated.
 import { firefoxMajor } from "./guide.js";
 
 export const SYMPTOMS = [
@@ -17,7 +17,7 @@ export const SYMPTOMS = [
 const ONE_BROWSER = "Close every browser window, then open the site again. A browser can remember an earlier certificate choice.";
 const PICK = "Choose the PIV Authentication certificate. Don’t choose a certificate for email signing or encryption.";
 const PRIVATE = "Try an InPrivate or Incognito window. It forgets earlier choices and turns off most extensions.";
-const SCANNING = "Security software can block CAC sign-in when it scans encrypted connections. Add an exception for the site in its settings. On a managed PC, ask your support desk.";
+const SCANNING = "Security software can block CAC sign-in when it scans encrypted connections. Add an exception for the site in its settings. On a managed computer, ask your support desk.";
 
 const pickStep = model => model.tip || PICK;
 
@@ -66,7 +66,7 @@ function warning(data, model) {
   steps.push(roots.result[0] === "pass"
     ? "The three DoD roots are present, so ask the site’s support desk about its certificate."
     : "The DoD root certificate check hasn’t passed. Open that check above and follow its steps first.");
-  steps.push("Check that the date, time and time zone on this PC are correct.");
+  steps.push("Check that the date, time and time zone on this computer are correct.");
   return steps;
 }
 
@@ -93,7 +93,7 @@ function newCard(data, model) {
     ONE_BROWSER, pickStep(model),
   ];
   if (data.expired_certificates) {
-    steps.push("Expired DoD certificates are still on this PC. Ask your support desk before you delete any. You may need an old encryption certificate to read old email.");
+    steps.push("Expired DoD certificates are still on this computer. Ask your support desk before you delete any. You may need an old encryption certificate to read old email.");
   }
   return steps;
 }

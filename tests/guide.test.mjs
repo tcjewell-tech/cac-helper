@@ -135,7 +135,7 @@ test("test results remain separate from browser success and DoD trust", () => {
   const verified = guide(input, "Verified");
   assert.equal(verified.test[0], "pass");
   assert.equal(verified.checks[3].result[1], "No additional middleware needed");
-  assert.match(verified.test[2], /don’t need additional middleware for standard CAC sign-in on this PC/);
+  assert.match(verified.test[2], /don’t need additional middleware for standard CAC sign-in on this computer/);
   assert.equal(verified.next, "Try signing in");
   assert.equal(verified.canTest, false);
   assert.equal(guide(fixture("Matched", "Missing"), "Verified").ready, false);
