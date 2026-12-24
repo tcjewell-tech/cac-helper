@@ -9,6 +9,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Microsoft Store
+- Build an unsigned MSIX package for the Microsoft Store on GitHub (`.github/workflows/store-msix.yml`). The Store signs it after review. The package version is one major number higher than the app version, because the Store doesn't accept 0 (ADR-010).
+
 ### Guidance from user reviews and common CAC problems
 - List the four certificates on the card by purpose, with days left and issuer. Mark the one for website sign-in and say how to find it in the browser's list.
 - Show the PIN tries left without using a try. When one try is left, make that the main message and turn off the optional key test (ADR-008). After a failed sign-in or a canceled key test, ask for a new check instead of showing the old count.

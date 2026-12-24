@@ -1,0 +1,68 @@
+# Builds the unsigned Microsoft Store package. The Store signs it after review.
+# It does not publish anything. Download the package from the finished run.
+name: Store package
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - src-tauri/msix/**
+      - .github/workflows/store-msix.yml
+
+permissions:
+  contents: read
+
+jobs:
+  msix:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build the app
+        run: npx --yes @tauri-apps/cli@2.13.1 build --no-bundle -- --locked
+      - name: Pack
+        env:
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+        run: ./src-tauri/msix/pack.ps1
+      # Runs on a throwaway machine with no card reader: this proves that the app installs and opens, not that a CAC works.
+      - name: Check that the packaged app opens
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'
+          New-Item $key -Force | Out-Null
+          Set-ItemProperty $key AllowDevelopmentWithoutDevLicense 1 -Type DWord
+          $manifest = Resolve-Path src-tauri/target/msix/layout/AppxManifest.xml
+          $name = ([xml](Get-Content $manifest -Raw)).Package.Identity.Name
+          powershell -NoProfile -Command "`$ErrorActionPreference='Stop'; Add-AppxPackage -Register '$manifest'"
+          if ($LASTEXITCODE) { throw 'The package did not register.' }
+          $family = powershell -NoProfile -Command "(Get-AppxPackage '$name').PackageFamilyName"
+          if (-not $family) { throw 'The package is not installed.' }
+          explorer.exe "shell:AppsFolder\$family!CACHelper"
+          $window = $null
+          foreach ($i in 1..30) {
+            Start-Sleep 1
+            $window = Get-Process cac-helper -ErrorAction SilentlyContinue | Where-Object MainWindowTitle
+            if ($window) { break }
+          }
+          if (-not $window) { throw 'The app window did not open.' }
+          Start-Sleep 5
+          if ($window.HasExited) { throw 'The app closed after it opened.' }
+          "Opened: $($window.MainWindowTitle) ($family)"
+          exit 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cac-helper-store-msix
+          path: src-tauri/target/msix/*.msix
+          if-no-files-found: error

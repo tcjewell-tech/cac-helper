@@ -291,3 +291,22 @@ The Chrome Web Store fee is a small paid account beyond the two the doc allows. 
 - *Placing the whole `.p7b` file in Trusted Root.* The file also holds 21 intermediates.
 - *`Import-Certificate` with the `.p7b` file.* It takes the first certificate, which is DOD DERILITY CA-3.
 - *`crl.disa.mil` as the source.* It redirects to a server that a PC without DoD Root CA 6 doesn't trust.
+
+---
+
+## ADR-010: Windows release through the Microsoft Store (2026-12-24)
+
+**Status:** Accepted by the owner. Replaces the Windows signing, updater and hosting choices in ADR-006 for the first release. The macOS rows don't change.
+
+**Decision.** The first public release is for Windows only, as an MSIX package in the Microsoft Store. The Store signs the package and updates the app for free.
+
+- Tauri doesn't make MSIX packages, so `src-tauri/msix/pack.ps1` packs the built app with `makeappx` from the Windows SDK.
+- The package asks only for `runFullTrust`, which every packaged desktop app needs.
+- The Store doesn't accept 0 as the first version number. The package uses the app's first number plus one: 0.1.0 becomes 1.1.0.0.
+- The three identity values come from Partner Center and are GitHub repository variables: `MSIX_IDENTITY_NAME`, `MSIX_PUBLISHER` and `MSIX_PUBLISHER_DISPLAY_NAME`. They are public.
+
+**Open.** Test the packaged app with a real reader and CAC before release.
+
+**Sources.**
+- https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/code-signing-options
+- https://learn.microsoft.com/en-us/windows/msix/desktop/desktop-to-uwp-manual-conversion
