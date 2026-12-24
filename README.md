@@ -45,3 +45,7 @@ The local Windows executable is `src-tauri/target/release/cac-helper.exe`. It is
 [Plan](docs/PLAN.md) · [Design decisions](docs/DECISIONS.md) · [Evidence and open questions](docs/VERIFICATION.md) · [Test matrix](docs/TEST-MATRIX.md)
 
 The planning documents describe the longer-term release. This local build does not close the Windows 11 or macOS real-card checks, signing or distribution milestones.
+
+## License
+
+Copyright (C) 2026 tcjewell-tech. CAC Helper is free software under the [GNU General Public License, version 3](LICENSE) only. It comes with no warranty. If you share a changed version, share its source code under the same license.
